@@ -22,12 +22,19 @@ function getExportsDir() {
 let mainWindow = null;
 
 function createWindow() {
+  const iconCandidates = [
+    path.join(__dirname, '..', 'dist', 'icon.ico'),
+    path.join(__dirname, '..', 'public', 'icon.ico'),
+  ];
+  const appIcon = iconCandidates.find((p) => fs.existsSync(p));
+
   mainWindow = new BrowserWindow({
     width: 1366,
     height: 860,
     minWidth: 1024,
     minHeight: 680,
     title: "Raja's Dosa House — Billing & POS",
+    icon: appIcon,
     backgroundColor: '#2A0D0D',
     autoHideMenuBar: true,
     webPreferences: {
