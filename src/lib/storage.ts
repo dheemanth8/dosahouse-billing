@@ -1,4 +1,4 @@
-import { DEFAULT_DISCOUNT_PCT, DEFAULT_PARCEL_CHARGE } from '../data/menuData';
+import { DEFAULT_DISCOUNT_PCT, DEFAULT_PARCEL_CHARGE, MENU_ITEMS } from '../data/menuData';
 import type { LocalDatabase, PrinterSettings, StaffUser } from '../types';
 
 const LOCAL_FALLBACK_KEY = 'rdh_windows_billing_db_v1';
@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS: PrinterSettings = {
   smartCardDiscountPct: DEFAULT_DISCOUNT_PCT,
   printerName: '',
   paperWidthMm: 80,
+  kitchenPrinterName: '',
+  kitchenPaperWidthMm: 80,
   autoPrint: true,
   silentPrint: true,
   footerLine: 'Thank you! Visit Again · Have a Blessed Journey',
@@ -50,6 +52,8 @@ export function createInitialDb(): LocalDatabase {
     users: DEFAULT_USERS,
     bills: [],
     cachedMembers: [],
+    tableOrders: {},
+    menuItems: MENU_ITEMS.map((item) => ({ ...item })),
     settings: DEFAULT_SETTINGS,
   };
 }
@@ -75,7 +79,22 @@ export async function loadDatabase(): Promise<LocalDatabase> {
       users: Array.isArray(raw.users) && raw.users.length ? raw.users : DEFAULT_USERS,
       bills: Array.isArray(raw.bills) ? raw.bills : [],
       cachedMembers: Array.isArray(raw.cachedMembers) ? raw.cachedMembers : [],
-      settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
+      tableOrders: raw.tableOrders && typeof raw.tableOrders === 'object' ? raw.tableOrders : {},
+      menuItems:
+        Array.isArray(raw.menuItems) && raw.menuItems.length
+          ? raw.menuItems
+          : MENU_ITEMS.map((item) => ({ ...item })),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...(raw.settings || {}),
+        kitchenPrinterName: raw.settings?.kitchenPrinterName || '',
+        kitchenPaperWidthMm:
+          raw.settings?.kitchenPaperWidthMm === 58 || raw.settings?.kitchenPaperWidthMm === 80
+            ? raw.settings.kitchenPaperWidthMm
+            : raw.settings?.paperWidthMm === 58
+              ? 58
+              : 80,
+      },
     };
   } catch {
     return createInitialDb();

@@ -1,26 +1,42 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Trash2, X } from 'lucide-react';
+import { DailySalesPreview } from './components/DailySalesPreview';
+import { KitchenSlipsPreview } from './components/KitchenSlipsPreview';
 import { LoginScreen } from './components/LoginScreen';
 import { ReceiptPreview } from './components/ReceiptPreview';
 import { Sidebar } from './components/Sidebar';
 import type { AppView } from './components/Sidebar';
 import { exportBillsToExcel } from './lib/excel';
-import { roundMoney, toLocalDateKey } from './lib/format';
-import { printBill } from './lib/printer';
+import { MENU_ITEMS } from './data/menuData';
+import { formatDateTime, getSmartCardDiscountPct, inr, roundMoney, toLocalDateKey } from './lib/format';
+import {
+  buildKitchenSlips,
+  printBill,
+  printDailySalesReport,
+  printKitchenSlip,
+  printKitchenSlips,
+} from './lib/printer';
+import type { DailySalesReportInput } from './lib/printer';
 import { createInitialDb, formatBillNumber, loadDatabase, saveDatabase } from './lib/storage';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { BillsHistoryPage } from './pages/BillsHistoryPage';
+import { MenuPage } from './pages/MenuPage';
 import { PosPage } from './pages/PosPage';
+import { PrintersPage } from './pages/PrintersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StaffPage } from './pages/StaffPage';
 import type {
   BillRecord,
   CartItem,
+  KitchenSlip,
   LocalDatabase,
+  MenuItem,
   OrderType,
   PaymentMode,
   PrinterSettings,
   SmartCardMember,
   StaffUser,
+  TableOrder,
   UserRole,
 } from './types';
 
@@ -32,10 +48,14 @@ interface Toast {
 
 export default function App() {
   const [db, setDb] = useState<LocalDatabase>(() => createInitialDb());
+  const dbRef = useRef<LocalDatabase>(db);
   const [loaded, setLoaded] = useState(false);
   const [user, setUser] = useState<StaffUser | null>(null);
   const [view, setView] = useState<AppView>('pos');
   const [previewBill, setPreviewBill] = useState<BillRecord | null>(null);
+  const [kitchenSlips, setKitchenSlips] = useState<KitchenSlip[] | null>(null);
+  const [dailyReport, setDailyReport] = useState<DailySalesReportInput | null>(null);
+  const [billToDelete, setBillToDelete] = useState<BillRecord | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const toast = useCallback((msg: string, kind: Toast['kind'] = 'info') => {
@@ -46,14 +66,28 @@ export default function App() {
 
   useEffect(() => {
     loadDatabase().then((data) => {
+      dbRef.current = data;
       setDb(data);
       setLoaded(true);
     });
   }, []);
 
   const persist = async (nextDb: LocalDatabase) => {
+    dbRef.current = nextDb;
     setDb(nextDb);
     await saveDatabase(nextDb);
+  };
+
+  const handleUpdateTableOrder = (tableNumber: number, order: TableOrder | null) => {
+    const current = dbRef.current;
+    const nextTableOrders = { ...current.tableOrders };
+    const key = String(tableNumber);
+    if (order === null) {
+      delete nextTableOrders[key];
+    } else {
+      nextTableOrders[key] = order;
+    }
+    void persist({ ...current, tableOrders: nextTableOrders });
   };
 
   const handlePrint = async (bill: BillRecord) => {
@@ -70,26 +104,110 @@ export default function App() {
     }
   };
 
+  const handlePrintKitchenSlip = async (slip: KitchenSlip) => {
+    const res = await printKitchenSlip(slip, dbRef.current.settings);
+    if (res.ok) {
+      toast(
+        res.mode === 'electron'
+          ? `Sent Slip ${slip.slipIndex} (${slip.groupTitle}) to kitchen printer.`
+          : `Opened print dialog for ${slip.groupTitle}.`,
+        'success',
+      );
+    } else {
+      toast(`Kitchen printer notice: ${res.error || 'Check kitchen printer connection.'}`, 'error');
+    }
+  };
+
+  const handlePrintAllKitchenSlips = async (slips: KitchenSlip[]) => {
+    const res = await printKitchenSlips(slips, dbRef.current.settings);
+    if (res.ok) {
+      toast(
+        res.mode === 'electron'
+          ? `Sent ${res.printedCount} kitchen slip(s) to kitchen printer.`
+          : `Opened print dialog for ${res.printedCount} kitchen slip(s).`,
+        'success',
+      );
+    } else {
+      toast(`Kitchen printer notice: ${res.error || 'Check kitchen printer connection.'}`, 'error');
+    }
+  };
+
+  const handleSendToKitchen = async (payload: {
+    tableNumber?: number;
+    orderType: OrderType;
+    items: CartItem[];
+    note: string;
+    isReprint?: boolean;
+  }) => {
+    const slips = buildKitchenSlips({
+      items: payload.items,
+      menuItems: dbRef.current.menuItems,
+      tableNumber: payload.tableNumber,
+      orderType: payload.orderType,
+      note: payload.note,
+      cashierName: user?.displayName || 'Counter',
+      isReprint: payload.isReprint,
+    });
+    if (!slips.length) {
+      toast('No items to send to kitchen.', 'info');
+      return;
+    }
+
+    setKitchenSlips(slips);
+    const label = payload.tableNumber ? `Table ${payload.tableNumber}` : 'Counter';
+    toast(
+      `Prepared ${slips.length} kitchen slip${slips.length === 1 ? '' : 's'} for ${label}.`,
+      'info',
+    );
+
+    if (dbRef.current.settings.autoPrint && window.rdhDesktop?.isElectron) {
+      await handlePrintAllKitchenSlips(slips);
+    }
+  };
+
+  const handleOpenDailySales = (label: string, reportBills: BillRecord[]) => {
+    setDailyReport({
+      label,
+      bills: reportBills,
+      generatedAt: new Date().toISOString(),
+      generatedBy: user?.displayName || 'Counter',
+    });
+  };
+
+  const handlePrintDailySales = async (report: DailySalesReportInput) => {
+    const res = await printDailySalesReport(report, db.settings);
+    if (res.ok) {
+      toast(
+        res.mode === 'electron'
+          ? `Sent daily sales bill (${report.label}) to thermal printer.`
+          : `Opened print dialog for daily sales bill (${report.label}).`,
+        'success',
+      );
+    } else {
+      toast(`Printer notice: ${res.error || 'Check printer connection.'}`, 'error');
+    }
+  };
+
   const handleCompleteBill = async (payload: {
     orderType: OrderType;
+    tableNumber?: number;
     items: CartItem[];
     paymentMode: PaymentMode;
     note: string;
     smartCard: SmartCardMember | null;
   }): Promise<BillRecord> => {
+    const current = dbRef.current;
     const itemsSubtotal = roundMoney(payload.items.reduce((s, i) => s + i.unitPrice * i.qty, 0));
     const parcelTotal = roundMoney(payload.items.reduce((s, i) => s + i.parcelCharge * i.qty, 0));
     const subtotal = roundMoney(itemsSubtotal + parcelTotal);
-    const discountPct = payload.smartCard
-      ? Number(payload.smartCard.discount_pct || db.settings.smartCardDiscountPct || 10)
-      : 0;
+    const discountPct = payload.smartCard ? getSmartCardDiscountPct(itemsSubtotal) : 0;
     const discountAmount = payload.smartCard ? roundMoney(itemsSubtotal * (discountPct / 100)) : 0;
     const taxable = Math.max(0, subtotal - discountAmount);
-    const taxPct = Number(db.settings.taxPct || 0);
+    const taxPct = Number(current.settings.taxPct || 0);
     const taxAmount = taxPct > 0 ? roundMoney(taxable * (taxPct / 100)) : 0;
     const grandTotal = roundMoney(taxable + taxAmount);
 
-    const nextSeq = db.lastBillSeq + 1;
+    const nextSeq = current.lastBillSeq + 1;
     const bill: BillRecord = {
       id: `b-${Date.now()}`,
       billNumber: formatBillNumber(nextSeq),
@@ -97,6 +215,7 @@ export default function App() {
       cashierName: user?.displayName || 'Counter',
       cashierUsername: user?.username || 'cashier',
       orderType: payload.orderType,
+      tableNumber: payload.tableNumber,
       items: payload.items,
       itemsSubtotal,
       parcelTotal,
@@ -119,7 +238,7 @@ export default function App() {
         : undefined,
     };
 
-    const nextMembers = [...db.cachedMembers];
+    const nextMembers = [...current.cachedMembers];
     if (payload.smartCard) {
       const idx = nextMembers.findIndex((m) => m.rdh_code === payload.smartCard!.rdh_code);
       if (idx >= 0) {
@@ -129,22 +248,31 @@ export default function App() {
       }
     }
 
+    const nextTableOrders = { ...current.tableOrders };
+    if (payload.tableNumber !== undefined) {
+      delete nextTableOrders[String(payload.tableNumber)];
+    }
+
     const nextDb: LocalDatabase = {
-      ...db,
+      ...current,
       lastBillSeq: nextSeq,
-      bills: [bill, ...db.bills],
+      bills: [bill, ...current.bills],
       cachedMembers: nextMembers,
+      tableOrders: nextTableOrders,
     };
     await persist(nextDb);
 
-    toast(`${bill.billNumber} saved (${payload.paymentMode.toUpperCase()})`, 'success');
+    toast(
+      `${bill.billNumber}${bill.tableNumber ? ` (T${bill.tableNumber})` : ''} saved (${payload.paymentMode.toUpperCase()})`,
+      'success',
+    );
     setPreviewBill(bill);
 
-    if (db.settings.autoPrint && window.rdhDesktop?.isElectron) {
+    if (current.settings.autoPrint && window.rdhDesktop?.isElectron) {
       await handlePrint(bill);
     }
 
-    if (db.settings.autoBackupExcelOnBill) {
+    if (current.settings.autoBackupExcelOnBill) {
       const todayKey = toLocalDateKey(new Date());
       const todayBills = nextDb.bills.filter((b) => toLocalDateKey(b.createdAt) === todayKey);
       exportBillsToExcel(todayBills, `auto-backup-${todayKey}`).catch(() => undefined);
@@ -159,6 +287,18 @@ export default function App() {
     );
     await persist({ ...db, bills: nextBills });
     toast('Bill marked as VOID.', 'info');
+  };
+
+  const handleConfirmDeleteBill = async () => {
+    if (!billToDelete) return;
+    const target = billToDelete;
+    const nextBills = db.bills.filter((b) => b.id !== target.id);
+    await persist({ ...db, bills: nextBills });
+    if (previewBill?.id === target.id) {
+      setPreviewBill(null);
+    }
+    setBillToDelete(null);
+    toast(`Deleted ${target.billNumber}.`, 'success');
   };
 
   const handleAddUser = async (input: {
@@ -193,8 +333,38 @@ export default function App() {
   };
 
   const handleAddCachedMember = async (m: SmartCardMember) => {
-    const filtered = db.cachedMembers.filter((c) => c.rdh_code !== m.rdh_code);
-    await persist({ ...db, cachedMembers: [m, ...filtered] });
+    const current = dbRef.current;
+    const filtered = current.cachedMembers.filter((c) => c.rdh_code !== m.rdh_code);
+    await persist({ ...current, cachedMembers: [m, ...filtered] });
+  };
+
+  const handleAddMenuItem = async (input: Omit<MenuItem, 'num'>) => {
+    const current = dbRef.current;
+    const nextNum = current.menuItems.reduce((max, item) => Math.max(max, item.num), 0) + 1;
+    const newItem: MenuItem = { num: nextNum, ...input };
+    await persist({ ...current, menuItems: [...current.menuItems, newItem] });
+    toast(`Added "${newItem.name}" (${inr(newItem.price)}) to Menu Card.`, 'success');
+  };
+
+  const handleUpdateMenuItem = async (updated: MenuItem) => {
+    const current = dbRef.current;
+    const nextItems = current.menuItems.map((item) => (item.num === updated.num ? updated : item));
+    await persist({ ...current, menuItems: nextItems });
+    toast(`Updated "${updated.name}" (${inr(updated.price)}).`, 'success');
+  };
+
+  const handleDeleteMenuItem = async (num: number) => {
+    const current = dbRef.current;
+    const target = current.menuItems.find((item) => item.num === num);
+    const nextItems = current.menuItems.filter((item) => item.num !== num);
+    await persist({ ...current, menuItems: nextItems });
+    toast(`Deleted "${target?.name || 'item'}" from Menu Card.`, 'success');
+  };
+
+  const handleResetDefaultMenu = async () => {
+    const current = dbRef.current;
+    await persist({ ...current, menuItems: MENU_ITEMS.map((item) => ({ ...item })) });
+    toast('Restored default 78-item Menu Card.', 'success');
   };
 
   if (!loaded) {
@@ -227,6 +397,9 @@ export default function App() {
         onLogout={() => {
           setUser(null);
           setPreviewBill(null);
+          setKitchenSlips(null);
+          setDailyReport(null);
+          setBillToDelete(null);
         }}
       />
 
@@ -235,13 +408,23 @@ export default function App() {
           <PosPage
             user={user}
             settings={db.settings}
+            menuItems={db.menuItems}
             cachedMembers={db.cachedMembers}
+            tableOrders={db.tableOrders}
+            onUpdateTableOrder={handleUpdateTableOrder}
+            onSendToKitchen={handleSendToKitchen}
             onCompleteBill={handleCompleteBill}
             onToast={toast}
           />
         )}
         {view === 'dashboard' && user.role === 'admin' && (
-          <AdminDashboard bills={db.bills} onPreviewBill={setPreviewBill} onToast={toast} />
+          <AdminDashboard
+            bills={db.bills}
+            onPreviewBill={setPreviewBill}
+            onDeleteBill={setBillToDelete}
+            onPreviewDailySales={handleOpenDailySales}
+            onToast={toast}
+          />
         )}
         {view === 'bills' && (
           <BillsHistoryPage
@@ -249,6 +432,25 @@ export default function App() {
             user={user}
             onPreviewBill={setPreviewBill}
             onVoidBill={handleVoidBill}
+            onDeleteBill={setBillToDelete}
+            onPreviewDailySales={handleOpenDailySales}
+            onToast={toast}
+          />
+        )}
+        {view === 'printers' && (
+          <PrintersPage
+            settings={db.settings}
+            onSaveSettings={handleSaveSettings}
+            onToast={toast}
+          />
+        )}
+        {view === 'menu' && user.role === 'admin' && (
+          <MenuPage
+            menuItems={db.menuItems}
+            onAddMenuItem={handleAddMenuItem}
+            onUpdateMenuItem={handleUpdateMenuItem}
+            onDeleteMenuItem={handleDeleteMenuItem}
+            onResetDefaultMenu={handleResetDefaultMenu}
             onToast={toast}
           />
         )}
@@ -278,6 +480,70 @@ export default function App() {
         onClose={() => setPreviewBill(null)}
         onPrint={handlePrint}
       />
+
+      <KitchenSlipsPreview
+        slips={kitchenSlips}
+        settings={db.settings}
+        onClose={() => setKitchenSlips(null)}
+        onPrintOne={handlePrintKitchenSlip}
+        onPrintAll={handlePrintAllKitchenSlips}
+      />
+
+      <DailySalesPreview
+        report={dailyReport}
+        settings={db.settings}
+        onClose={() => setDailyReport(null)}
+        onPrint={handlePrintDailySales}
+      />
+
+      {billToDelete && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => e.target === e.currentTarget && setBillToDelete(null)}
+        >
+          <div className="modal-box" style={{ width: 'min(420px, 100%)' }}>
+            <div className="modal-head">
+              <h3>Delete Bill</h3>
+              <button
+                type="button"
+                className="btn btn--outline-light btn--sm"
+                onClick={() => setBillToDelete(null)}
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ marginTop: 0, lineHeight: 1.55, fontSize: '0.92rem' }}>
+                Are you sure you want to permanently delete{' '}
+                <strong className="tabular">{billToDelete.billNumber}</strong> (
+                <strong className="tabular">{inr(billToDelete.grandTotal)}</strong>) created on{' '}
+                {formatDateTime(billToDelete.createdAt)}?
+              </p>
+              <p style={{ marginBottom: '1.2rem', fontSize: '0.82rem', color: 'var(--danger)' }}>
+                This action cannot be undone and removes the bill from local storage and reports.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+                <button
+                  type="button"
+                  className="btn btn--outline"
+                  onClick={() => setBillToDelete(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  style={{ background: 'var(--danger)', color: '#fff', borderColor: 'var(--danger)' }}
+                  onClick={handleConfirmDeleteBill}
+                >
+                  <Trash2 size={15} /> Delete Bill
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="toast-stack" aria-live="polite">
         {toasts.map((t) => (

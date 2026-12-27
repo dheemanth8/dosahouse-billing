@@ -1,16 +1,26 @@
 import { useMemo, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   CreditCard,
+  LayoutGrid,
   Minus,
   Plus,
   Printer,
   Search,
   ShoppingCart,
   Trash2,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { MENU_CATEGORIES, MENU_ITEMS } from '../data/menuData';
-import { inr, roundMoney } from '../lib/format';
+import {
+  DISCOUNT_ABOVE_THRESHOLD_PCT,
+  DISCOUNT_BELOW_THRESHOLD_PCT,
+  DISCOUNT_THRESHOLD_AMOUNT,
+  MENU_CATEGORIES,
+  TOTAL_TABLES,
+} from '../data/menuData';
+import { getSmartCardDiscountPct, inr, roundMoney } from '../lib/format';
 import { lookupSmartCard } from '../lib/smartcard';
 import type {
   BillRecord,
@@ -21,20 +31,65 @@ import type {
   PrinterSettings,
   SmartCardMember,
   StaffUser,
+  TableOrder,
 } from '../types';
+
+const TABLE_NUMBERS = Array.from({ length: TOTAL_TABLES }, (_, i) => i + 1);
+
+interface DraftOrder {
+  items: CartItem[];
+  note: string;
+  smartCard: SmartCardMember | null;
+  paymentMode: PaymentMode;
+  kitchenSent: Record<string, number>;
+}
+
+const EMPTY_DRAFT: DraftOrder = {
+  items: [],
+  note: '',
+  smartCard: null,
+  paymentMode: 'cash',
+  kitchenSent: {},
+};
+
+function cartItemKey(item: Pick<CartItem, 'num' | 'orderType'>): string {
+  return `${item.num}::${item.orderType}`;
+}
+
+function draftSubtotal(order?: { items: CartItem[] }): number {
+  if (!order) return 0;
+  return roundMoney(
+    order.items.reduce((s, c) => s + (c.unitPrice + c.parcelCharge) * c.qty, 0),
+  );
+}
 
 export function PosPage({
   user,
   settings,
+  menuItems,
   cachedMembers,
+  tableOrders,
+  onUpdateTableOrder,
+  onSendToKitchen,
   onCompleteBill,
   onToast,
 }: {
   user: StaffUser;
   settings: PrinterSettings;
+  menuItems: MenuItem[];
   cachedMembers: SmartCardMember[];
+  tableOrders: Record<string, TableOrder>;
+  onUpdateTableOrder: (tableNumber: number, order: TableOrder | null) => void;
+  onSendToKitchen: (payload: {
+    tableNumber?: number;
+    orderType: OrderType;
+    items: CartItem[];
+    note: string;
+    isReprint?: boolean;
+  }) => Promise<void>;
   onCompleteBill: (payload: {
     orderType: OrderType;
+    tableNumber?: number;
     items: CartItem[];
     paymentMode: PaymentMode;
     note: string;
@@ -45,61 +100,146 @@ export function PosPage({
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [orderType, setOrderType] = useState<OrderType>('dine-in');
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [paymentMode, setPaymentMode] = useState<PaymentMode>('cash');
-  const [note, setNote] = useState('');
+  const [selectedTable, setSelectedTable] = useState<number | null>(null);
+  const [showTables, setShowTables] = useState(true);
+  const [parcelDraft, setParcelDraft] = useState<DraftOrder>(EMPTY_DRAFT);
 
   // Optional Smart Card lookup (only used when customer asks!)
   const [showCardLookup, setShowCardLookup] = useState(false);
   const [cardQuery, setCardQuery] = useState('');
-  const [cardMember, setCardMember] = useState<SmartCardMember | null>(null);
   const [cardLoading, setCardLoading] = useState(false);
   const [cardError, setCardError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const needsTableSelection = orderType === 'dine-in' && selectedTable === null;
+
+  const activeDraft: DraftOrder = useMemo(() => {
+    if (orderType === 'parcel') return parcelDraft;
+    if (selectedTable === null) return EMPTY_DRAFT;
+    const existing = tableOrders[String(selectedTable)];
+    if (!existing) return EMPTY_DRAFT;
+    return {
+      items: existing.items,
+      note: existing.note,
+      smartCard: existing.smartCard,
+      paymentMode: existing.paymentMode,
+      kitchenSent: existing.kitchenSent || {},
+    };
+  }, [orderType, selectedTable, parcelDraft, tableOrders]);
+
+  const cart = activeDraft.items;
+  const note = activeDraft.note;
+  const cardMember = activeDraft.smartCard;
+  const paymentMode = activeDraft.paymentMode;
+  const kitchenSent = activeDraft.kitchenSent;
+
+  const pendingKitchenItems = useMemo(() => {
+    const pending: CartItem[] = [];
+    for (const item of cart) {
+      const sentQty = kitchenSent[cartItemKey(item)] || 0;
+      const diff = item.qty - sentQty;
+      if (diff > 0) {
+        pending.push({ ...item, qty: diff });
+      }
+    }
+    return pending;
+  }, [cart, kitchenSent]);
+
+  const pendingKitchenCount = useMemo(
+    () => pendingKitchenItems.reduce((s, i) => s + i.qty, 0),
+    [pendingKitchenItems],
+  );
+
+  const updateActiveDraft = (updater: (prev: DraftOrder) => DraftOrder) => {
+    if (needsTableSelection) return;
+    const next = updater(activeDraft);
+    if (orderType === 'parcel') {
+      setParcelDraft(next);
+      return;
+    }
+    if (selectedTable === null) return;
+    const isEmpty = next.items.length === 0 && !next.note.trim() && !next.smartCard;
+    if (isEmpty) {
+      onUpdateTableOrder(selectedTable, null);
+    } else {
+      onUpdateTableOrder(selectedTable, {
+        tableNumber: selectedTable,
+        items: next.items,
+        note: next.note,
+        smartCard: next.smartCard,
+        paymentMode: next.paymentMode,
+        kitchenSent: next.kitchenSent,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  };
+
+  const occupiedCount = useMemo(
+    () => TABLE_NUMBERS.filter((n) => (tableOrders[String(n)]?.items.length || 0) > 0).length,
+    [tableOrders],
+  );
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return MENU_ITEMS.filter((item) => {
+    return menuItems.filter((item) => {
       const catOk = category === 'all' || item.category === category;
       const qOk =
         !q ||
         item.name.toLowerCase().includes(q) ||
         String(item.num) === q ||
+        (item.code_label || '').toLowerCase().includes(q) ||
         (item.subtitle || '').toLowerCase().includes(q);
       return catOk && qOk;
     });
-  }, [category, search]);
+  }, [menuItems, category, search]);
 
   const addItem = (item: MenuItem) => {
-    const parcelCharge = orderType === 'parcel' ? settings.parcelChargePerItem : 0;
-    setCart((prev) => {
-      const idx = prev.findIndex((c) => c.num === item.num && c.orderType === orderType);
+    if (orderType === 'dine-in' && selectedTable === null) {
+      onToast('Please select a table (T1–T20) first for Dine-In orders.', 'error');
+      setShowTables(true);
+      return;
+    }
+    if (orderType === 'parcel' && selectedTable !== null) {
+      onToast('Switch to Parcel mode to add parcel items without a table.', 'error');
+      return;
+    }
+    const itemOrderType: OrderType = orderType === 'parcel' ? 'parcel' : 'dine-in';
+    const parcelCharge = itemOrderType === 'parcel' ? settings.parcelChargePerItem : 0;
+    updateActiveDraft((prev) => {
+      const idx = prev.items.findIndex((c) => c.num === item.num && c.orderType === itemOrderType);
+      const nextItems = [...prev.items];
       if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
-        return next;
-      }
-      return [
-        ...prev,
-        {
+        nextItems[idx] = { ...nextItems[idx], qty: nextItems[idx].qty + 1 };
+      } else {
+        nextItems.push({
           num: item.num,
           name: item.name,
           unitPrice: item.price,
           qty: 1,
-          orderType,
+          orderType: itemOrderType,
           parcelCharge,
-        },
-      ];
+        });
+      }
+      return { ...prev, items: nextItems };
     });
   };
 
   const updateQty = (index: number, delta: number) => {
-    setCart((prev) => {
-      const next = [...prev];
-      const newQty = next[index].qty + delta;
-      if (newQty <= 0) return next.filter((_, i) => i !== index);
-      next[index] = { ...next[index], qty: newQty };
-      return next;
+    updateActiveDraft((prev) => {
+      const nextItems = [...prev.items];
+      const target = nextItems[index];
+      const key = cartItemKey(target);
+      const newQty = target.qty + delta;
+      const nextSent = { ...prev.kitchenSent };
+      if (newQty <= 0) {
+        delete nextSent[key];
+        return { ...prev, items: nextItems.filter((_, i) => i !== index), kitchenSent: nextSent };
+      }
+      nextItems[index] = { ...target, qty: newQty };
+      if ((nextSent[key] || 0) > newQty) {
+        nextSent[key] = newQty;
+      }
+      return { ...prev, items: nextItems, kitchenSent: nextSent };
     });
   };
 
@@ -113,13 +253,24 @@ export function PosPage({
     const itemsSubtotal = roundMoney(cart.reduce((s, c) => s + c.unitPrice * c.qty, 0));
     const parcelTotal = roundMoney(cart.reduce((s, c) => s + c.parcelCharge * c.qty, 0));
     const subtotal = roundMoney(itemsSubtotal + parcelTotal);
-    const discountPct = cardMember ? Number(cardMember.discount_pct || settings.smartCardDiscountPct || 10) : 0;
+    const discountPct = cardMember ? getSmartCardDiscountPct(itemsSubtotal) : 0;
     const discountAmount = cardMember ? roundMoney(itemsSubtotal * (discountPct / 100)) : 0;
     const taxable = Math.max(0, subtotal - discountAmount);
     const taxPct = Number(settings.taxPct || 0);
     const taxAmount = taxPct > 0 ? roundMoney(taxable * (taxPct / 100)) : 0;
     const grandTotal = roundMoney(taxable + taxAmount);
-    return { itemsSubtotal, parcelTotal, subtotal, discountPct, discountAmount, taxPct, taxAmount, grandTotal };
+    const amountForTenPct = Math.max(0, roundMoney(DISCOUNT_THRESHOLD_AMOUNT - itemsSubtotal));
+    return {
+      itemsSubtotal,
+      parcelTotal,
+      subtotal,
+      discountPct,
+      discountAmount,
+      taxPct,
+      taxAmount,
+      grandTotal,
+      amountForTenPct,
+    };
   }, [cart, cardMember, settings]);
 
   const handleCardLookup = async () => {
@@ -135,26 +286,81 @@ export function PosPage({
       setCardError('This Smart Card is currently paused.');
       return;
     }
-    setCardMember(res.member);
+    const appliedPct = getSmartCardDiscountPct(totals.itemsSubtotal);
+    updateActiveDraft((prev) => ({ ...prev, smartCard: res.member! }));
     setCardQuery('');
     setShowCardLookup(false);
-    onToast(`Applied ${res.member.rdh_code} (${res.member.discount_pct}% OFF)`, 'success');
+    onToast(
+      `Applied ${res.member.rdh_code} (${appliedPct}% OFF · ${DISCOUNT_BELOW_THRESHOLD_PCT}% < ₹${DISCOUNT_THRESHOLD_AMOUNT}, ${DISCOUNT_ABOVE_THRESHOLD_PCT}% ≥ ₹${DISCOUNT_THRESHOLD_AMOUNT})`,
+      'success',
+    );
+  };
+
+  const handleSelectOrderType = (nextType: OrderType) => {
+    setOrderType(nextType);
+    setCardError('');
+    setShowCardLookup(false);
+    if (nextType === 'parcel') {
+      // Parcel orders are strictly separate from dine-in tables
+      setSelectedTable(null);
+    } else if (selectedTable === null) {
+      setShowTables(true);
+    }
+  };
+
+  const handleSelectTable = (tableNumber: number | null) => {
+    setCardError('');
+    setShowCardLookup(false);
+    if (tableNumber === null) {
+      setSelectedTable(null);
+      setOrderType('parcel');
+      return;
+    }
+    setSelectedTable(tableNumber);
+    setOrderType('dine-in');
+  };
+
+  const handleSendKitchen = async () => {
+    if (!cart.length || needsTableSelection) return;
+    const effectiveOrderType: OrderType = orderType === 'parcel' ? 'parcel' : 'dine-in';
+
+    const isReprint = pendingKitchenItems.length === 0;
+    const itemsToSend = isReprint ? cart : pendingKitchenItems;
+
+    if (!isReprint) {
+      const nextSent: Record<string, number> = { ...kitchenSent };
+      for (const item of cart) {
+        nextSent[cartItemKey(item)] = item.qty;
+      }
+      updateActiveDraft((prev) => ({ ...prev, kitchenSent: nextSent }));
+    }
+
+    await onSendToKitchen({
+      tableNumber: orderType === 'dine-in' ? selectedTable ?? undefined : undefined,
+      orderType: effectiveOrderType,
+      items: itemsToSend,
+      note: note.trim(),
+      isReprint,
+    });
   };
 
   const handleCheckout = async () => {
-    if (!cart.length || submitting) return;
+    if (!cart.length || submitting || needsTableSelection) return;
     setSubmitting(true);
     try {
+      const effectiveOrderType: OrderType = orderType === 'parcel' ? 'parcel' : 'dine-in';
+
       await onCompleteBill({
-        orderType,
+        orderType: effectiveOrderType,
+        tableNumber: orderType === 'dine-in' ? selectedTable ?? undefined : undefined,
         items: cart,
         paymentMode,
         note: note.trim(),
         smartCard: cardMember,
       });
-      setCart([]);
-      setNote('');
-      setCardMember(null);
+      if (orderType === 'parcel') {
+        setParcelDraft(EMPTY_DRAFT);
+      }
       setCardQuery('');
       setShowCardLookup(false);
     } finally {
@@ -180,18 +386,80 @@ export function PosPage({
             <button
               type="button"
               className={`order-type-btn ${orderType === 'dine-in' ? 'is-active' : ''}`}
-              onClick={() => setOrderType('dine-in')}
+              onClick={() => handleSelectOrderType('dine-in')}
             >
               Dine-In
             </button>
             <button
               type="button"
               className={`order-type-btn ${orderType === 'parcel' ? 'is-active' : ''}`}
-              onClick={() => setOrderType('parcel')}
+              onClick={() => handleSelectOrderType('parcel')}
             >
               Parcel (+₹{settings.parcelChargePerItem})
             </button>
           </div>
+        </div>
+
+        <div className="table-strip-wrap">
+          <div className="table-strip-head">
+            <div className="table-strip-title">
+              <LayoutGrid size={14} />
+              <span>
+                Tables ({occupiedCount}/{TOTAL_TABLES} Occupied)
+              </span>
+              {orderType === 'dine-in' && selectedTable !== null && (
+                <span className="pill pill--table">Table {selectedTable} Selected</span>
+              )}
+              {orderType === 'parcel' && (
+                <span className="pill pill--parcel">Parcel Mode (No Table)</span>
+              )}
+            </div>
+            <div className="table-strip-meta">
+              <button
+                type="button"
+                className={`btn btn--sm ${orderType === 'parcel' ? 'btn--maroon' : 'btn--outline'}`}
+                onClick={() => handleSelectTable(null)}
+              >
+                Parcel Order
+                {parcelDraft.items.length > 0 ? ` (${inr(draftSubtotal(parcelDraft))})` : ''}
+              </button>
+              <button
+                type="button"
+                className="btn btn--outline btn--sm"
+                onClick={() => setShowTables((v) => !v)}
+              >
+                {showTables ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                {showTables ? 'Hide Tables' : 'Show Tables'}
+              </button>
+            </div>
+          </div>
+
+          {showTables && (
+            <div className="table-grid" role="group" aria-label="Select table">
+              {TABLE_NUMBERS.map((num) => {
+                const order = tableOrders[String(num)];
+                const isOccupied = Boolean(order && order.items.length > 0);
+                const isActive = selectedTable === num;
+                const amt = isOccupied ? draftSubtotal(order) : 0;
+                return (
+                  <button
+                    key={num}
+                    type="button"
+                    className={`table-btn ${isOccupied ? 'is-occupied' : ''} ${isActive ? 'is-active' : ''}`}
+                    onClick={() => handleSelectTable(num)}
+                    title={
+                      isOccupied
+                        ? `Table ${num} — ${order.items.reduce((s, i) => s + i.qty, 0)} item(s), ${inr(amt)}`
+                        : `Table ${num} — Free`
+                    }
+                  >
+                    <span className="table-btn-label tabular">T{num}</span>
+                    {isOccupied && <span className="table-btn-amt tabular">{inr(amt)}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="cat-strip">
@@ -202,12 +470,19 @@ export function PosPage({
               className={`cat-chip ${category === c.id ? 'is-active' : ''}`}
               onClick={() => setCategory(c.id)}
             >
-              {c.label}
+              {c.id === 'all' ? `All (${menuItems.length})` : c.label}
             </button>
           ))}
         </div>
 
-        <div className="menu-grid">
+        {needsTableSelection && (
+          <div className="pos-table-guard">
+            Select a table (<strong>T1–T20</strong>) above to add Dine-In items, or click{' '}
+            <strong>Parcel (+₹{settings.parcelChargePerItem})</strong> for a takeaway order.
+          </div>
+        )}
+
+        <div className={`menu-grid ${needsTableSelection ? 'menu-grid--locked' : ''}`}>
           {filteredItems.map((item) => {
             const qty = qtyByItem.get(item.num) || 0;
             return (
@@ -215,6 +490,7 @@ export function PosPage({
                 key={item.num}
                 type="button"
                 className={`menu-tile ${qty > 0 ? 'in-cart' : ''}`}
+                aria-disabled={needsTableSelection}
                 onClick={() => addItem(item)}
               >
                 <div className="tile-num tabular">
@@ -234,17 +510,29 @@ export function PosPage({
       <aside className="pos-cart">
         <div className="cart-head">
           <div>
-            <h2>Current Order</h2>
+            <h2>
+              {orderType === 'parcel'
+                ? 'Parcel Order'
+                : selectedTable !== null
+                  ? `Table ${selectedTable} Order`
+                  : 'Select a Table'}
+            </h2>
             <div style={{ fontSize: '0.68rem', color: 'var(--brass)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
               {user.displayName} · {new Date().toLocaleDateString('en-IN')}
             </div>
           </div>
-          {cart.length > 0 && (
+          {(cart.length > 0 || note || cardMember) && (
             <button
               type="button"
               className="btn btn--outline-light btn--sm"
-              onClick={() => setCart([])}
-              title="Clear cart"
+              onClick={() => updateActiveDraft(() => EMPTY_DRAFT)}
+              title={
+                orderType === 'parcel'
+                  ? 'Clear Parcel Order'
+                  : selectedTable !== null
+                    ? `Clear Table ${selectedTable}`
+                    : 'Clear cart'
+              }
             >
               <Trash2 size={14} /> Clear
             </button>
@@ -255,36 +543,50 @@ export function PosPage({
           {!cart.length ? (
             <div className="cart-empty">
               <ShoppingCart size={28} opacity={0.4} />
-              <div>Tap menu items to add to bill</div>
+              <div>
+                {needsTableSelection
+                  ? 'Select a table (T1–T20) or switch to Parcel'
+                  : 'Tap menu items to add to bill'}
+              </div>
             </div>
           ) : (
-            cart.map((c, idx) => (
-              <div className="cart-row" key={`${c.num}-${c.orderType}`}>
-                <div>
-                  <div className="cart-row-name">
-                    {c.name}{' '}
-                    {c.orderType === 'parcel' && (
-                      <span className="pill pill--parcel" style={{ marginLeft: 4 }}>Parcel</span>
-                    )}
+            cart.map((c, idx) => {
+              const sentQty = kitchenSent[cartItemKey(c)] || 0;
+              const pendingQty = Math.max(0, c.qty - sentQty);
+              return (
+                <div className="cart-row" key={`${c.num}-${c.orderType}`}>
+                  <div>
+                    <div className="cart-row-name">
+                      {c.name}{' '}
+                      {c.orderType === 'parcel' && (
+                        <span className="pill pill--parcel" style={{ marginLeft: 4 }}>Parcel</span>
+                      )}
+                      {sentQty > 0 && pendingQty === 0 && (
+                        <span className="pill pill--paid" style={{ marginLeft: 4 }}>Sent</span>
+                      )}
+                      {sentQty > 0 && pendingQty > 0 && (
+                        <span className="pill pill--table" style={{ marginLeft: 4 }}>+{pendingQty} New</span>
+                      )}
+                    </div>
+                    <div className="cart-row-sub tabular">
+                      {inr(c.unitPrice)} × {c.qty} = {inr(c.unitPrice * c.qty)}
+                      {c.parcelCharge > 0 ? ` (+${inr(c.parcelCharge * c.qty)} pkg)` : ''}
+                    </div>
                   </div>
-                  <div className="cart-row-sub tabular">
-                    {inr(c.unitPrice)} × {c.qty} = {inr(c.unitPrice * c.qty)}
-                    {c.parcelCharge > 0 ? ` (+${inr(c.parcelCharge * c.qty)} pkg)` : ''}
+                  <div className="qty-ctrl">
+                    <button type="button" className="qty-btn" onClick={() => updateQty(idx, -1)}>
+                      <Minus size={13} />
+                    </button>
+                    <span className="tabular" style={{ minWidth: 20, textAlign: 'center', fontWeight: 700, fontSize: '0.86rem' }}>
+                      {c.qty}
+                    </span>
+                    <button type="button" className="qty-btn" onClick={() => updateQty(idx, 1)}>
+                      <Plus size={13} />
+                    </button>
                   </div>
                 </div>
-                <div className="qty-ctrl">
-                  <button type="button" className="qty-btn" onClick={() => updateQty(idx, -1)}>
-                    <Minus size={13} />
-                  </button>
-                  <span className="tabular" style={{ minWidth: 20, textAlign: 'center', fontWeight: 700, fontSize: '0.86rem' }}>
-                    {c.qty}
-                  </span>
-                  <button type="button" className="qty-btn" onClick={() => updateQty(idx, 1)}>
-                    <Plus size={13} />
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -297,13 +599,18 @@ export function PosPage({
                   {cardMember.rdh_code} · {cardMember.full_name}
                 </strong>
                 <div style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>
-                  {cardMember.discount_pct}% OFF applied ({cardMember.source === 'supabase' ? 'Live Supabase' : 'Local Cache'})
+                  {totals.discountPct}% OFF applied ({cardMember.source === 'supabase' ? 'Live Supabase' : 'Local Cache'})
+                  {totals.itemsSubtotal > 0 && totals.amountForTenPct > 0
+                    ? ` · Add ${inr(totals.amountForTenPct)} for ${DISCOUNT_ABOVE_THRESHOLD_PCT}%`
+                    : totals.itemsSubtotal >= DISCOUNT_THRESHOLD_AMOUNT
+                      ? ` · ₹${DISCOUNT_THRESHOLD_AMOUNT}+ tier`
+                      : ''}
                 </div>
               </div>
               <button
                 type="button"
                 className="qty-btn"
-                onClick={() => setCardMember(null)}
+                onClick={() => updateActiveDraft((prev) => ({ ...prev, smartCard: null }))}
                 title="Remove Smart Card"
               >
                 <X size={13} />
@@ -319,7 +626,7 @@ export function PosPage({
                 setCardError('');
               }}
             >
-              <CreditCard size={14} /> Check Smart Card (Optional · 10% OFF)
+              <CreditCard size={14} /> Smart Card ({DISCOUNT_BELOW_THRESHOLD_PCT}% &lt; ₹{DISCOUNT_THRESHOLD_AMOUNT} · {DISCOUNT_ABOVE_THRESHOLD_PCT}% ≥ ₹{DISCOUNT_THRESHOLD_AMOUNT})
             </button>
           ) : (
             <div>
@@ -360,7 +667,10 @@ export function PosPage({
               type="text"
               placeholder="Optional order note (e.g. Less spicy, extra sambar)"
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                updateActiveDraft((prev) => ({ ...prev, note: val }));
+              }}
               style={{
                 width: '100%',
                 padding: '0.5rem 0.7rem',
@@ -378,7 +688,7 @@ export function PosPage({
                 key={mode}
                 type="button"
                 className={`pay-btn ${paymentMode === mode ? 'is-active' : ''}`}
-                onClick={() => setPaymentMode(mode)}
+                onClick={() => updateActiveDraft((prev) => ({ ...prev, paymentMode: mode }))}
               >
                 {mode}
               </button>
@@ -414,20 +724,36 @@ export function PosPage({
             </div>
           </div>
 
-          <button
-            type="button"
-            className="btn btn--turmeric btn--lg"
-            style={{ width: '100%' }}
-            disabled={!cart.length || submitting}
-            onClick={handleCheckout}
-          >
-            <Printer size={18} />
-            {submitting
-              ? 'Generating Bill...'
-              : settings.autoPrint
-                ? `Generate & Print Bill (${inr(totals.grandTotal)})`
-                : `Generate Bill (${inr(totals.grandTotal)})`}
-          </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className="btn btn--maroon"
+              style={{ width: '100%' }}
+              disabled={!cart.length}
+              onClick={handleSendKitchen}
+              title="Prints up to 3 duplicate bills to Kitchen Printer: (1) Dosas, (2) Idly/Vada/Pongal, (3) Poori/Chapathi/Others"
+            >
+              <UtensilsCrossed size={16} />
+              {pendingKitchenCount > 0
+                ? `Send to Kitchen (${pendingKitchenCount} new)`
+                : cart.length > 0
+                  ? 'Reprint Kitchen Slips (KOT)'
+                  : 'Send to Kitchen (3-Slip KOT)'}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--turmeric btn--lg"
+              style={{ width: '100%' }}
+              disabled={!cart.length || submitting}
+              onClick={handleCheckout}
+            >
+              <Printer size={18} />
+              {submitting
+                ? 'Generating Total Bill...'
+                : `Total Bill (${inr(totals.grandTotal)})`}
+            </button>
+          </div>
         </div>
       </aside>
     </div>

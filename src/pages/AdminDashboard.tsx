@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Printer } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, Printer, Trash2 } from 'lucide-react';
 import { exportBillsToExcel } from '../lib/excel';
-import { formatDateTime, inr, roundMoney, toLocalDateKey } from '../lib/format';
+import { formatDateOnly, formatDateTime, inr, roundMoney, toLocalDateKey } from '../lib/format';
 import type { BillRecord } from '../types';
 
 type RangeKey = 'today' | 'yesterday' | '7d' | '30d' | 'all';
@@ -9,10 +9,14 @@ type RangeKey = 'today' | 'yesterday' | '7d' | '30d' | 'all';
 export function AdminDashboard({
   bills,
   onPreviewBill,
+  onDeleteBill,
+  onPreviewDailySales,
   onToast,
 }: {
   bills: BillRecord[];
   onPreviewBill: (bill: BillRecord) => void;
+  onDeleteBill: (bill: BillRecord) => void;
+  onPreviewDailySales: (label: string, reportBills: BillRecord[]) => void;
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [range, setRange] = useState<RangeKey>('today');
@@ -75,6 +79,20 @@ export function AdminDashboard({
     }
   };
 
+  const handlePrintDailySales = () => {
+    const now = new Date();
+    const yest = new Date(now);
+    yest.setDate(now.getDate() - 1);
+    const labelMap: Record<RangeKey, string> = {
+      today: `Today (${formatDateOnly(now.toISOString())})`,
+      yesterday: `Yesterday (${formatDateOnly(yest.toISOString())})`,
+      '7d': 'Last 7 Days',
+      '30d': 'Last 30 Days',
+      all: 'All Time',
+    };
+    onPreviewDailySales(labelMap[range], filtered);
+  };
+
   return (
     <div className="page-scroll">
       <div className="page-header">
@@ -101,6 +119,9 @@ export function AdminDashboard({
             <option value="30d">Last 30 Days</option>
             <option value="all">All Time</option>
           </select>
+          <button type="button" className="btn btn--turmeric" onClick={handlePrintDailySales}>
+            <Printer size={16} /> {range === 'today' ? 'Print Daily Sales' : 'Print Sales Bill'}
+          </button>
           <button type="button" className="btn btn--green" onClick={handleExport}>
             <FileSpreadsheet size={16} /> Export Excel (.xlsx)
           </button>
@@ -205,7 +226,7 @@ export function AdminDashboard({
                   <th>Payment</th>
                   <th>Total</th>
                   <th>Status</th>
-                  <th />
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -213,16 +234,24 @@ export function AdminDashboard({
                   <tr key={b.id}>
                     <td className="tabular"><strong>{b.billNumber}</strong></td>
                     <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(b.createdAt)}</td>
-                    <td><span className={`pill ${b.orderType === 'parcel' ? 'pill--parcel' : 'pill--dine'}`}>{b.orderType}</span></td>
+                    <td>
+                      <span className={`pill ${b.orderType === 'parcel' ? 'pill--parcel' : 'pill--dine'}`}>{b.orderType}</span>
+                      {b.tableNumber ? <span className="pill pill--table tabular">T{b.tableNumber}</span> : null}
+                    </td>
                     <td>{b.cashierName}</td>
                     <td>{b.smartCard ? b.smartCard.rdh_code : '—'}</td>
                     <td style={{ textTransform: 'uppercase', fontWeight: 600 }}>{b.paymentMode}</td>
                     <td className="tabular"><strong>{inr(b.grandTotal)}</strong></td>
                     <td><span className={`pill ${b.status === 'paid' ? 'pill--paid' : 'pill--void'}`}>{b.status}</span></td>
                     <td>
-                      <button type="button" className="btn btn--outline btn--sm" onClick={() => onPreviewBill(b)}>
-                        <Printer size={13} /> Print
-                      </button>
+                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                        <button type="button" className="btn btn--outline btn--sm" onClick={() => onPreviewBill(b)}>
+                          <Printer size={13} /> Print
+                        </button>
+                        <button type="button" className="btn btn--danger btn--sm" onClick={() => onDeleteBill(b)}>
+                          <Trash2 size={13} /> Delete Bill
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

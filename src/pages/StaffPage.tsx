@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { UserPlus } from 'lucide-react';
+import { KeyRound, UserPlus, X } from 'lucide-react';
 import type { StaffUser, UserRole } from '../types';
 
 export function StaffPage({
@@ -21,6 +21,9 @@ export function StaffPage({
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('cashier');
   const [error, setError] = useState('');
+  const [resetTarget, setResetTarget] = useState<StaffUser | null>(null);
+  const [resetPasswordVal, setResetPasswordVal] = useState('');
+  const [resetError, setResetError] = useState('');
 
   const handleAdd = (e: FormEvent) => {
     e.preventDefault();
@@ -90,8 +93,9 @@ export function StaffPage({
                           type="button"
                           className="btn btn--outline btn--sm"
                           onClick={() => {
-                            const np = window.prompt(`New password/PIN for @${u.username} (min 4 chars):`);
-                            if (np && np.length >= 4) onResetPassword(u.id, np);
+                            setResetTarget(u);
+                            setResetPasswordVal('');
+                            setResetError('');
                           }}
                         >
                           Reset PIN
@@ -143,6 +147,71 @@ export function StaffPage({
           </form>
         </div>
       </div>
+
+      {resetTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => e.target === e.currentTarget && setResetTarget(null)}
+        >
+          <div className="modal-box" style={{ width: 'min(410px, 100%)' }}>
+            <div className="modal-head">
+              <h3>Reset Password / PIN</h3>
+              <button
+                type="button"
+                className="btn btn--outline-light btn--sm"
+                onClick={() => setResetTarget(null)}
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ marginTop: 0, fontSize: '0.88rem', lineHeight: 1.5 }}>
+                Set a new password / PIN for <strong>{resetTarget.displayName}</strong> (<code>@{resetTarget.username}</code>).
+                The old password will stop working immediately.
+              </p>
+              {resetError && <div className="alert-error">{resetError}</div>}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (resetPasswordVal.length < 4) {
+                    setResetError('Password / PIN must be at least 4 characters.');
+                    return;
+                  }
+                  onResetPassword(resetTarget.id, resetPasswordVal);
+                  setResetTarget(null);
+                  setResetPasswordVal('');
+                  setResetError('');
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="reset-pin-input">New Password / PIN (min 4 chars)</label>
+                  <input
+                    id="reset-pin-input"
+                    type="password"
+                    autoFocus
+                    value={resetPasswordVal}
+                    onChange={(e) => setResetPasswordVal(e.target.value)}
+                    placeholder="Enter new password / PIN"
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn--outline"
+                    onClick={() => setResetTarget(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn--turmeric">
+                    <KeyRound size={15} /> Save New Password
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

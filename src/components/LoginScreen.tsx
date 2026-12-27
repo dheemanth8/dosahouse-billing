@@ -12,14 +12,14 @@ export function LoginScreen({
   onLogin: (user: StaffUser) => void;
 }) {
   const [roleTab, setRoleTab] = useState<UserRole>('cashier');
-  const [username, setUsername] = useState('cashier');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
   const switchRole = (role: UserRole) => {
     setRoleTab(role);
     setError('');
-    setUsername(role === 'admin' ? 'admin' : 'cashier');
+    setUsername('');
     setPassword('');
   };
 
@@ -102,6 +102,7 @@ export function LoginScreen({
                 type="text"
                 autoComplete="username"
                 required
+                placeholder="Enter username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
               />
@@ -122,14 +123,6 @@ export function LoginScreen({
               Sign in as {roleTab === 'admin' ? 'Admin' : 'Cashier'}
             </button>
           </form>
-
-          <div className="login-hint">
-            <strong>Default local logins</strong> (change anytime in Staff):
-            <br />
-            Cashier: <code>cashier</code> / <code>1234</code>
-            <br />
-            Admin: <code>admin</code> / <code>admin123</code>
-          </div>
         </div>
       </div>
     </div>

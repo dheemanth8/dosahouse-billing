@@ -1,6 +1,8 @@
 import {
+  BookOpen,
   LayoutDashboard,
   LogOut,
+  Printer,
   ReceiptText,
   Settings,
   ShoppingBag,
@@ -9,7 +11,7 @@ import {
 import type { PrinterSettings, StaffUser } from '../types';
 import { BrandLogo } from './Brand';
 
-export type AppView = 'pos' | 'dashboard' | 'bills' | 'staff' | 'settings';
+export type AppView = 'pos' | 'dashboard' | 'bills' | 'printers' | 'menu' | 'staff' | 'settings';
 
 export function Sidebar({
   user,
@@ -30,6 +32,8 @@ export function Sidebar({
     { id: 'pos', label: 'Order & Billing', icon: ShoppingBag },
     { id: 'dashboard', label: 'Daily Sales', icon: LayoutDashboard, adminOnly: true },
     { id: 'bills', label: 'Bill History', icon: ReceiptText },
+    { id: 'printers', label: 'Printers', icon: Printer },
+    { id: 'menu', label: 'Menu Card', icon: BookOpen, adminOnly: true },
     { id: 'staff', label: 'Staff Logins', icon: Users, adminOnly: true },
     { id: 'settings', label: 'Printer & Setup', icon: Settings, adminOnly: true },
   ];
@@ -61,11 +65,11 @@ export function Sidebar({
       </nav>
 
       <div className="sidebar-footer">
-        <div className="printer-badge">
+        <div className="printer-badge" title={`Bill: ${settings.printerName || 'Default'} · Kitchen: ${settings.kitchenPrinterName || settings.printerName || 'Default'}`}>
           <span className={`printer-dot ${isElectron ? '' : 'printer-dot--browser'}`} />
-          <span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {isElectron
-              ? settings.printerName || 'Default Windows Printer'
+              ? `Bill: ${settings.printerName || 'Default'} · KOT: ${settings.kitchenPrinterName || 'Same'}`
               : 'Browser Print Preview'}
           </span>
         </div>

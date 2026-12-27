@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Ban, FileSpreadsheet, Printer, Search } from 'lucide-react';
+import { Ban, FileSpreadsheet, Printer, Search, Trash2 } from 'lucide-react';
 import { exportBillsToExcel } from '../lib/excel';
-import { formatDateTime, inr } from '../lib/format';
+import { formatDateOnly, formatDateTime, inr, toLocalDateKey } from '../lib/format';
 import type { BillRecord, StaffUser } from '../types';
 
 export function BillsHistoryPage({
@@ -9,12 +9,16 @@ export function BillsHistoryPage({
   user,
   onPreviewBill,
   onVoidBill,
+  onDeleteBill,
+  onPreviewDailySales,
   onToast,
 }: {
   bills: BillRecord[];
   user: StaffUser;
   onPreviewBill: (bill: BillRecord) => void;
   onVoidBill: (billId: string) => void;
+  onDeleteBill: (bill: BillRecord) => void;
+  onPreviewDailySales: (label: string, reportBills: BillRecord[]) => void;
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [query, setQuery] = useState('');
@@ -23,13 +27,14 @@ export function BillsHistoryPage({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return bills.filter((b) => {
-      if (dateFilter && !b.createdAt.startsWith(dateFilter)) return false;
+      if (dateFilter && toLocalDateKey(b.createdAt) !== dateFilter) return false;
       if (!q) return true;
       return (
         b.billNumber.toLowerCase().includes(q) ||
         b.cashierName.toLowerCase().includes(q) ||
         (b.smartCard?.rdh_code || '').toLowerCase().includes(q) ||
         (b.smartCard?.full_name || '').toLowerCase().includes(q) ||
+        (b.tableNumber ? `t${b.tableNumber} table ${b.tableNumber}`.includes(q) : false) ||
         b.items.some((i) => i.name.toLowerCase().includes(q))
       );
     });
@@ -45,6 +50,14 @@ export function BillsHistoryPage({
     }
   };
 
+  const handlePrintDailySales = () => {
+    const targetDateKey = dateFilter || toLocalDateKey(new Date());
+    const dailyBills = bills.filter((b) => toLocalDateKey(b.createdAt) === targetDateKey);
+    const displayDate = formatDateOnly(`${targetDateKey}T12:00:00`);
+    const label = dateFilter ? displayDate : `Today (${displayDate})`;
+    onPreviewDailySales(label, dailyBills);
+  };
+
   return (
     <div className="page-scroll">
       <div className="page-header">
@@ -52,9 +65,14 @@ export function BillsHistoryPage({
           <h1 className="page-title">Bill History</h1>
           <p className="page-subtitle">Search past orders, reprint thermal bills, or export to Excel.</p>
         </div>
-        <button type="button" className="btn btn--green" onClick={handleExport}>
-          <FileSpreadsheet size={16} /> Export Filtered (.xlsx)
-        </button>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button type="button" className="btn btn--turmeric" onClick={handlePrintDailySales}>
+            <Printer size={16} /> Print Daily Sales
+          </button>
+          <button type="button" className="btn btn--green" onClick={handleExport}>
+            <FileSpreadsheet size={16} /> Export Filtered (.xlsx)
+          </button>
+        </div>
       </div>
 
       <div className="panel" style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -107,7 +125,10 @@ export function BillsHistoryPage({
                     <td style={{ maxWidth: 240, fontSize: '0.78rem' }}>
                       {b.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
                     </td>
-                    <td><span className={`pill ${b.orderType === 'parcel' ? 'pill--parcel' : 'pill--dine'}`}>{b.orderType}</span></td>
+                    <td>
+                      <span className={`pill ${b.orderType === 'parcel' ? 'pill--parcel' : 'pill--dine'}`}>{b.orderType}</span>
+                      {b.tableNumber ? <span className="pill pill--table tabular">T{b.tableNumber}</span> : null}
+                    </td>
                     <td>{b.smartCard ? `${b.smartCard.rdh_code}` : '—'}</td>
                     <td className="tabular" style={{ color: b.discountAmount > 0 ? 'var(--veg-green)' : 'var(--muted)' }}>
                       {b.discountAmount > 0 ? `-${inr(b.discountAmount)}` : '—'}
@@ -124,6 +145,9 @@ export function BillsHistoryPage({
                             <Ban size={13} /> Void
                           </button>
                         )}
+                        <button type="button" className="btn btn--danger btn--sm" onClick={() => onDeleteBill(b)}>
+                          <Trash2 size={13} /> Delete Bill
+                        </button>
                       </div>
                     </td>
                   </tr>

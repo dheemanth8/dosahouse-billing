@@ -31,6 +31,9 @@
   "build": {
     "appId": "com.rajasdosahouse.billing",
     "productName": "Raja's Dosa House Billing",
+    "directories": {
+      "output": "release"
+    },
     "files": [
       "dist/**/*",
       "electron/**/*",

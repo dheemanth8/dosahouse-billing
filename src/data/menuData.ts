@@ -1,7 +1,32 @@
-import type { MenuCategory, MenuItem } from '../types';
+import type { KitchenGroupId, MenuCategory, MenuItem } from '../types';
 
 export const DEFAULT_PARCEL_CHARGE = 5;
 export const DEFAULT_DISCOUNT_PCT = 10;
+export const DISCOUNT_THRESHOLD_AMOUNT = 1000;
+export const DISCOUNT_BELOW_THRESHOLD_PCT = 5;
+export const DISCOUNT_ABOVE_THRESHOLD_PCT = 10;
+export const TOTAL_TABLES = 20;
+
+export const KITCHEN_GROUPS: { id: KitchenGroupId; title: string; shortTitle: string }[] = [
+  { id: 'dosas', title: 'DOSAS', shortTitle: 'Dosas' },
+  { id: 'idly-vada-pongal', title: 'IDLY / VADA / PONGAL', shortTitle: 'Idly/Vada/Pongal' },
+  { id: 'poori-chapathi-others', title: 'POORI / CHAPATHI / OTHERS', shortTitle: 'Poori/Others' },
+];
+
+export function getKitchenGroupForCategory(category: string): KitchenGroupId {
+  if (category === 'dosas') return 'dosas';
+  if (category === 'idly-vada' || category === 'pongal') return 'idly-vada-pongal';
+  return 'poori-chapathi-others';
+}
+
+export function getKitchenGroupForItem(
+  itemNum: number,
+  menuItems: MenuItem[] = MENU_ITEMS,
+): KitchenGroupId {
+  const menuItem =
+    menuItems.find((m) => m.num === itemNum) || MENU_ITEMS.find((m) => m.num === itemNum);
+  return getKitchenGroupForCategory(menuItem?.category || '');
+}
 
 export const MENU_CATEGORIES: MenuCategory[] = [
   { id: 'all', label: 'All (78)' },

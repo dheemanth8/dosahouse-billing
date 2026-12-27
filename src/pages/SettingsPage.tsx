@@ -36,6 +36,10 @@ export function SettingsPage({
   };
 
   useEffect(() => {
+    setForm(settings);
+  }, [settings]);
+
+  useEffect(() => {
     loadPrinters();
   }, []);
 
@@ -70,9 +74,9 @@ export function SettingsPage({
 
       <div className="panel-grid">
         <div className="panel">
-          <h3><Printer size={18} style={{ verticalAlign: 'middle', marginRight: 6 }} />Thermal Receipt Printer</h3>
+          <h3><Printer size={18} style={{ verticalAlign: 'middle', marginRight: 6 }} />Thermal Printers (Cashier &amp; Kitchen)</h3>
           <div className="field">
-            <label>Installed Windows Printer</label>
+            <label>Cashier Printer (Original Total Bill)</label>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <select
                 value={form.printerName}
@@ -91,6 +95,21 @@ export function SettingsPage({
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="field">
+            <label>Kitchen Printer (3-Slip KOT: Dosas / Idly-Vada-Pongal / Poori-Others)</label>
+            <select
+              value={form.kitchenPrinterName}
+              onChange={(e) => setForm({ ...form, kitchenPrinterName: e.target.value })}
+            >
+              <option value="">Same as Cashier / Default Printer</option>
+              {printers.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.displayName} {p.isDefault ? '(Default)' : ''}
+                </option>
+              ))}
+            </select>
             {!window.rdhDesktop?.isElectron && (
               <small style={{ color: 'var(--muted)' }}>
                 Printer listing activates when running inside the Windows Electron app.
@@ -98,19 +117,29 @@ export function SettingsPage({
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
             <div className="field">
-              <label>Thermal Paper Width</label>
+              <label>Cashier Paper Width</label>
               <select
                 value={form.paperWidthMm}
                 onChange={(e) => setForm({ ...form, paperWidthMm: Number(e.target.value) as 58 | 80 })}
               >
-                <option value={80}>80mm (Standard Wide)</option>
-                <option value={58}>58mm (Compact Small)</option>
+                <option value={80}>80mm (Wide)</option>
+                <option value={58}>58mm (Small)</option>
               </select>
             </div>
             <div className="field">
-              <label>Parcel Charge / Item (₹)</label>
+              <label>Kitchen Paper Width</label>
+              <select
+                value={form.kitchenPaperWidthMm}
+                onChange={(e) => setForm({ ...form, kitchenPaperWidthMm: Number(e.target.value) as 58 | 80 })}
+              >
+                <option value={80}>80mm (Wide)</option>
+                <option value={58}>58mm (Small)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Parcel / Item (₹)</label>
               <input
                 type="number"
                 min={0}
@@ -123,7 +152,7 @@ export function SettingsPage({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.86rem' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
               <input type="checkbox" checked={form.autoPrint} onChange={(e) => setForm({ ...form, autoPrint: e.target.checked })} />
-              Automatically print bill when order is completed
+              Automatically print slips when clicking Send to Kitchen or Total Bill
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
               <input type="checkbox" checked={form.silentPrint} onChange={(e) => setForm({ ...form, silentPrint: e.target.checked })} />
@@ -166,14 +195,19 @@ export function SettingsPage({
               <input type="number" min={0} max={28} step={0.5} value={form.taxPct} onChange={(e) => setForm({ ...form, taxPct: Number(e.target.value) })} />
             </div>
             <div className="field">
-              <label>Smart Card Discount %</label>
-              <input
-                type="number"
-                min={0}
-                max={50}
-                value={form.smartCardDiscountPct}
-                onChange={(e) => setForm({ ...form, smartCardDiscountPct: Number(e.target.value) })}
-              />
+              <label>Smart Card Discount Rule</label>
+              <div
+                style={{
+                  padding: '0.62rem 0.75rem',
+                  borderRadius: 6,
+                  border: '1px solid rgba(42, 13, 13, 0.16)',
+                  background: 'var(--ivory)',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                }}
+              >
+                Below ₹1,000: 5% OFF · ₹1,000+: 10% OFF
+              </div>
             </div>
           </div>
           <div className="field">
@@ -186,7 +220,7 @@ export function SettingsPage({
       <div className="panel">
         <h3><Database size={18} style={{ verticalAlign: 'middle', marginRight: 6 }} />Connect Website Smart Card Database (Supabase)</h3>
         <p style={{ fontSize: '0.84rem', color: 'var(--muted)', marginTop: '-0.5rem' }}>
-          All sales &amp; bills stay strictly on this laptop. Paste your website’s Supabase URL &amp; Anon Key ONLY to verify registered Smart Card customers for their 10% discount.
+          All sales &amp; bills stay strictly on this laptop. Paste your website’s Supabase URL &amp; Anon Key ONLY to verify registered Smart Card customers (5% OFF below ₹1,000 · 10% OFF on ₹1,000+).
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
           <div className="field">

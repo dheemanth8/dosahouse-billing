@@ -1,4 +1,4 @@
-/* Connects ONLY the optional Smart Card 10% lookup to the website's Supabase database.
+/* Connects ONLY the optional Smart Card lookup (5% < ₹1,000, 10% >= ₹1,000) to the website's Supabase database.
  * All bills & sales stay strictly local on the Windows laptop (with Excel export). */
 
 import { createClient } from '@supabase/supabase-js';

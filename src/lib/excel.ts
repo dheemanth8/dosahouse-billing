@@ -48,6 +48,7 @@ export async function exportBillsToExcel(
     Status: b.status.toUpperCase(),
     Cashier: b.cashierName,
     Type: b.orderType === 'parcel' ? 'Parcel' : 'Dine-In',
+    Table: b.tableNumber ? `T${b.tableNumber}` : '-',
     'Items Count': b.items.reduce((s, i) => s + i.qty, 0),
     'Items Subtotal (₹)': b.itemsSubtotal,
     'Parcel Charge (₹)': b.parcelTotal,

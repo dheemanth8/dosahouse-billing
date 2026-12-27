@@ -2,6 +2,7 @@ export type UserRole = 'admin' | 'cashier';
 export type OrderType = 'dine-in' | 'parcel';
 export type PaymentMode = 'cash' | 'upi' | 'card';
 export type MenuTiming = 'all' | 'morning' | 'evening';
+export type KitchenGroupId = 'dosas' | 'idly-vada-pongal' | 'poori-chapathi-others';
 
 export interface StaffUser {
   id: string;
@@ -48,6 +49,31 @@ export interface SmartCardMember {
   source?: 'supabase' | 'local';
 }
 
+export interface KitchenSlip {
+  id: string;
+  groupId: KitchenGroupId;
+  groupTitle: string;
+  slipIndex: number;
+  slipCount: number;
+  tableNumber?: number;
+  orderType: OrderType;
+  items: CartItem[];
+  note: string;
+  createdAt: string;
+  cashierName: string;
+  isReprint?: boolean;
+}
+
+export interface TableOrder {
+  tableNumber: number;
+  items: CartItem[];
+  note: string;
+  smartCard: SmartCardMember | null;
+  paymentMode: PaymentMode;
+  kitchenSent?: Record<string, number>;
+  updatedAt: string;
+}
+
 export interface BillRecord {
   id: string;
   billNumber: string;
@@ -55,6 +81,7 @@ export interface BillRecord {
   cashierName: string;
   cashierUsername: string;
   orderType: OrderType;
+  tableNumber?: number;
   items: CartItem[];
   itemsSubtotal: number;
   parcelTotal: number;
@@ -87,6 +114,8 @@ export interface PrinterSettings {
   smartCardDiscountPct: number;
   printerName: string;
   paperWidthMm: 58 | 80;
+  kitchenPrinterName: string;
+  kitchenPaperWidthMm: 58 | 80;
   autoPrint: boolean;
   silentPrint: boolean;
   footerLine: string;
@@ -101,6 +130,8 @@ export interface LocalDatabase {
   users: StaffUser[];
   bills: BillRecord[];
   cachedMembers: SmartCardMember[];
+  tableOrders: Record<string, TableOrder>;
+  menuItems: MenuItem[];
   settings: PrinterSettings;
 }
 

@@ -1,3 +1,15 @@
+import {
+  DISCOUNT_ABOVE_THRESHOLD_PCT,
+  DISCOUNT_BELOW_THRESHOLD_PCT,
+  DISCOUNT_THRESHOLD_AMOUNT,
+} from '../data/menuData';
+
+export function getSmartCardDiscountPct(itemsSubtotal: number): number {
+  return itemsSubtotal >= DISCOUNT_THRESHOLD_AMOUNT
+    ? DISCOUNT_ABOVE_THRESHOLD_PCT
+    : DISCOUNT_BELOW_THRESHOLD_PCT;
+}
+
 export function inr(amount: number, decimals = 0): string {
   return (
     '₹' +
