@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FileSpreadsheet, FolderOpen, Printer, Trash2 } from 'lucide-react';
 import { exportBillsToExcel } from '../lib/excel';
-import { formatDateOnly, formatDateTime, inr, roundMoney, toLocalDateKey } from '../lib/format';
+import { formatDateOnly, formatDateTime, formatOrderType, inr, roundMoney, toLocalDateKey } from '../lib/format';
 import type { BillRecord } from '../types';
 
 type RangeKey = 'today' | 'yesterday' | '7d' | '30d' | 'all';
@@ -235,7 +235,17 @@ export function AdminDashboard({
                     <td className="tabular"><strong>{b.billNumber}</strong></td>
                     <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(b.createdAt)}</td>
                     <td>
-                      <span className={`pill ${b.orderType === 'parcel' ? 'pill--parcel' : 'pill--dine'}`}>{b.orderType}</span>
+                      <span
+                        className={`pill ${
+                          b.orderType === 'parcel'
+                            ? 'pill--parcel'
+                            : b.orderType === 'self-service'
+                              ? 'pill--self'
+                              : 'pill--dine'
+                        }`}
+                      >
+                        {formatOrderType(b.orderType)}
+                      </span>
                       {b.tableNumber ? <span className="pill pill--table tabular">T{b.tableNumber}</span> : null}
                     </td>
                     <td>{b.cashierName}</td>

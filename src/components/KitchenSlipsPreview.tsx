@@ -1,6 +1,6 @@
 import { Printer, X } from 'lucide-react';
 import type { KitchenSlip, PrinterSettings } from '../types';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, formatOrderType } from '../lib/format';
 
 export function KitchenSlipsPreview({
   slips,
@@ -47,8 +47,10 @@ export function KitchenSlipsPreview({
               const tableLabel = slip.tableNumber
                 ? `TABLE ${slip.tableNumber}`
                 : slip.orderType === 'parcel'
-                  ? 'COUNTER PARCEL'
-                  : 'COUNTER ORDER';
+                  ? 'PARCEL'
+                  : slip.orderType === 'self-service'
+                    ? 'SELF SERVICE'
+                    : 'COUNTER ORDER';
               return (
                 <div key={slip.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   <div className="receipt-paper" style={{ width: '100%', maxWidth: maxW }}>
@@ -92,7 +94,7 @@ export function KitchenSlipsPreview({
                       <span>By: {slip.cashierName}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px' }}>
-                      <strong>Mode: {slip.orderType === 'parcel' ? 'PARCEL' : 'DINE-IN'}</strong>
+                      <strong>Mode: {formatOrderType(slip.orderType).toUpperCase()}</strong>
                       <span>Items: {slip.items.reduce((s, i) => s + i.qty, 0)}</span>
                     </div>
 

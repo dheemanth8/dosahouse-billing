@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import type { BillRecord } from '../types';
-import { formatDateTime, roundMoney, toLocalDateKey } from './format';
+import { formatDateTime, formatOrderType, roundMoney, toLocalDateKey } from './format';
 
 export interface ExportResult {
   ok: boolean;
@@ -47,7 +47,7 @@ export async function exportBillsToExcel(
     'Date & Time': formatDateTime(b.createdAt),
     Status: b.status.toUpperCase(),
     Cashier: b.cashierName,
-    Type: b.orderType === 'parcel' ? 'Parcel' : 'Dine-In',
+    Type: formatOrderType(b.orderType),
     Table: b.tableNumber ? `T${b.tableNumber}` : '-',
     'Items Count': b.items.reduce((s, i) => s + i.qty, 0),
     'Items Subtotal (₹)': b.itemsSubtotal,

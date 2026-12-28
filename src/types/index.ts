@@ -1,8 +1,8 @@
 export type UserRole = 'admin' | 'cashier';
-export type OrderType = 'dine-in' | 'parcel';
+export type OrderType = 'dine-in' | 'self-service' | 'parcel';
 export type PaymentMode = 'cash' | 'upi' | 'card';
 export type MenuTiming = 'all' | 'morning' | 'evening';
-export type KitchenGroupId = 'dosas' | 'idly-vada-pongal' | 'poori-chapathi-others';
+export type KitchenGroupId = 'dosas' | 'idly-vada' | 'pongal' | 'others';
 
 export interface StaffUser {
   id: string;

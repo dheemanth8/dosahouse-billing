@@ -9,14 +9,16 @@ export const TOTAL_TABLES = 20;
 
 export const KITCHEN_GROUPS: { id: KitchenGroupId; title: string; shortTitle: string }[] = [
   { id: 'dosas', title: 'DOSAS', shortTitle: 'Dosas' },
-  { id: 'idly-vada-pongal', title: 'IDLY / VADA / PONGAL', shortTitle: 'Idly/Vada/Pongal' },
-  { id: 'poori-chapathi-others', title: 'POORI / CHAPATHI / OTHERS', shortTitle: 'Poori/Others' },
+  { id: 'idly-vada', title: 'IDLY & VADA', shortTitle: 'Idly/Vada' },
+  { id: 'pongal', title: 'PONGAL', shortTitle: 'Pongal' },
+  { id: 'others', title: 'POORI / CHAPATHI / OTHERS', shortTitle: 'Others' },
 ];
 
 export function getKitchenGroupForCategory(category: string): KitchenGroupId {
   if (category === 'dosas') return 'dosas';
-  if (category === 'idly-vada' || category === 'pongal') return 'idly-vada-pongal';
-  return 'poori-chapathi-others';
+  if (category === 'idly-vada') return 'idly-vada';
+  if (category === 'pongal') return 'pongal';
+  return 'others';
 }
 
 export function getKitchenGroupForItem(

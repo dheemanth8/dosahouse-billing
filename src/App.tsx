@@ -426,7 +426,7 @@ export default function App() {
             onToast={toast}
           />
         )}
-        {view === 'bills' && (
+        {view === 'bills' && user.role === 'admin' && (
           <BillsHistoryPage
             bills={db.bills}
             user={user}

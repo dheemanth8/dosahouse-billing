@@ -106,7 +106,7 @@ export function PrintersPage({
         <div>
           <h1 className="page-title">Printer Connections</h1>
           <p className="page-subtitle">
-            Connect and test your separate Kitchen Printer (3-Slip KOT) and Total Bill Printer (Cashier).
+            Connect and test your separate Kitchen Printer (4-Slip KOT) and Total Bill Printer (Cashier).
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -210,10 +210,10 @@ export function PrintersPage({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', marginBottom: '0.75rem' }}>
             <div>
               <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                <UtensilsCrossed size={19} /> Kitchen Printer (3-Slip KOT)
+                <UtensilsCrossed size={19} /> Kitchen Printer (4-Slip KOT)
               </h3>
               <p style={{ margin: '0.25rem 0 0', fontSize: '0.8rem', color: 'var(--muted)' }}>
-                Prints 3 separate slips: (1) Dosas, (2) Idly/Vada/Pongal, (3) Poori/Chapathi/Others with table number.
+                Prints 4 separate slips: (1) Dosas, (2) Idly &amp; Vada, (3) Pongal, (4) Poori/Chapathi/Others.
               </p>
             </div>
             <span className={`pill ${kitchenConnected ? 'pill--paid' : 'pill--parcel'}`}>

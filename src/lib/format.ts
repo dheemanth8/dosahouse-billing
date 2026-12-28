@@ -3,6 +3,13 @@ import {
   DISCOUNT_BELOW_THRESHOLD_PCT,
   DISCOUNT_THRESHOLD_AMOUNT,
 } from '../data/menuData';
+import type { OrderType } from '../types';
+
+export function formatOrderType(orderType: OrderType): string {
+  if (orderType === 'parcel') return 'Parcel';
+  if (orderType === 'self-service') return 'Self Service';
+  return 'Dine-In';
+}
 
 export function getSmartCardDiscountPct(itemsSubtotal: number): number {
   return itemsSubtotal >= DISCOUNT_THRESHOLD_AMOUNT

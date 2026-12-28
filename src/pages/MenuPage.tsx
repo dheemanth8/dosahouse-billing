@@ -14,7 +14,7 @@ function kitchenSlipLabel(category: string): string {
   const groupId = getKitchenGroupForCategory(category);
   const idx = KITCHEN_GROUPS.findIndex((g) => g.id === groupId);
   const group = KITCHEN_GROUPS[idx];
-  return group ? `Slip ${idx + 1}: ${group.shortTitle}` : 'Slip 3: Others';
+  return group ? `Slip ${idx + 1}: ${group.shortTitle}` : 'Slip 4: Others';
 }
 
 export function MenuPage({

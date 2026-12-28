@@ -769,6 +769,7 @@ table.data-table {
 .pill--paid { background: rgba(21, 128, 61, 0.12); color: var(--veg-green); }
 .pill--void { background: rgba(185, 28, 28, 0.12); color: var(--danger); }
 .pill--parcel { background: rgba(232, 93, 42, 0.14); color: #b84218; }
+.pill--self { background: rgba(212, 175, 55, 0.22); color: #6e4f00; }
 .pill--dine { background: rgba(42, 13, 13, 0.08); color: var(--obsidian); }
 .pill--table { background: rgba(249, 201, 28, 0.28); color: var(--obsidian); margin-left: 4px; }
 

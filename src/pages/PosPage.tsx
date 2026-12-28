@@ -102,6 +102,7 @@ export function PosPage({
   const [orderType, setOrderType] = useState<OrderType>('dine-in');
   const [selectedTable, setSelectedTable] = useState<number | null>(null);
   const [showTables, setShowTables] = useState(true);
+  const [selfServiceDraft, setSelfServiceDraft] = useState<DraftOrder>(EMPTY_DRAFT);
   const [parcelDraft, setParcelDraft] = useState<DraftOrder>(EMPTY_DRAFT);
 
   // Optional Smart Card lookup (only used when customer asks!)
@@ -115,6 +116,7 @@ export function PosPage({
 
   const activeDraft: DraftOrder = useMemo(() => {
     if (orderType === 'parcel') return parcelDraft;
+    if (orderType === 'self-service') return selfServiceDraft;
     if (selectedTable === null) return EMPTY_DRAFT;
     const existing = tableOrders[String(selectedTable)];
     if (!existing) return EMPTY_DRAFT;
@@ -125,7 +127,7 @@ export function PosPage({
       paymentMode: existing.paymentMode,
       kitchenSent: existing.kitchenSent || {},
     };
-  }, [orderType, selectedTable, parcelDraft, tableOrders]);
+  }, [orderType, selectedTable, selfServiceDraft, parcelDraft, tableOrders]);
 
   const cart = activeDraft.items;
   const note = activeDraft.note;
@@ -155,6 +157,10 @@ export function PosPage({
     const next = updater(activeDraft);
     if (orderType === 'parcel') {
       setParcelDraft(next);
+      return;
+    }
+    if (orderType === 'self-service') {
+      setSelfServiceDraft(next);
       return;
     }
     if (selectedTable === null) return;
@@ -199,11 +205,10 @@ export function PosPage({
       setShowTables(true);
       return;
     }
-    if (orderType === 'parcel' && selectedTable !== null) {
-      onToast('Switch to Parcel mode to add parcel items without a table.', 'error');
-      return;
+    if (orderType !== 'dine-in' && selectedTable !== null) {
+      setSelectedTable(null);
     }
-    const itemOrderType: OrderType = orderType === 'parcel' ? 'parcel' : 'dine-in';
+    const itemOrderType: OrderType = orderType;
     const parcelCharge = itemOrderType === 'parcel' ? settings.parcelChargePerItem : 0;
     updateActiveDraft((prev) => {
       const idx = prev.items.findIndex((c) => c.num === item.num && c.orderType === itemOrderType);
@@ -300,29 +305,24 @@ export function PosPage({
     setOrderType(nextType);
     setCardError('');
     setShowCardLookup(false);
-    if (nextType === 'parcel') {
-      // Parcel orders are strictly separate from dine-in tables
+    if (nextType !== 'dine-in') {
+      // Self Service & Parcel orders are strictly separate from dine-in tables
       setSelectedTable(null);
     } else if (selectedTable === null) {
       setShowTables(true);
     }
   };
 
-  const handleSelectTable = (tableNumber: number | null) => {
+  const handleSelectTable = (tableNumber: number) => {
     setCardError('');
     setShowCardLookup(false);
-    if (tableNumber === null) {
-      setSelectedTable(null);
-      setOrderType('parcel');
-      return;
-    }
     setSelectedTable(tableNumber);
     setOrderType('dine-in');
   };
 
   const handleSendKitchen = async () => {
     if (!cart.length || needsTableSelection) return;
-    const effectiveOrderType: OrderType = orderType === 'parcel' ? 'parcel' : 'dine-in';
+    const effectiveOrderType: OrderType = orderType;
 
     const isReprint = pendingKitchenItems.length === 0;
     const itemsToSend = isReprint ? cart : pendingKitchenItems;
@@ -348,7 +348,7 @@ export function PosPage({
     if (!cart.length || submitting || needsTableSelection) return;
     setSubmitting(true);
     try {
-      const effectiveOrderType: OrderType = orderType === 'parcel' ? 'parcel' : 'dine-in';
+      const effectiveOrderType: OrderType = orderType;
 
       await onCompleteBill({
         orderType: effectiveOrderType,
@@ -360,6 +360,8 @@ export function PosPage({
       });
       if (orderType === 'parcel') {
         setParcelDraft(EMPTY_DRAFT);
+      } else if (orderType === 'self-service') {
+        setSelfServiceDraft(EMPTY_DRAFT);
       }
       setCardQuery('');
       setShowCardLookup(false);
@@ -392,75 +394,75 @@ export function PosPage({
             </button>
             <button
               type="button"
+              className={`order-type-btn ${orderType === 'self-service' ? 'is-active' : ''}`}
+              onClick={() => handleSelectOrderType('self-service')}
+            >
+              Self Service
+              {selfServiceDraft.items.length > 0 ? ` (${inr(draftSubtotal(selfServiceDraft))})` : ''}
+            </button>
+            <button
+              type="button"
               className={`order-type-btn ${orderType === 'parcel' ? 'is-active' : ''}`}
               onClick={() => handleSelectOrderType('parcel')}
             >
               Parcel (+₹{settings.parcelChargePerItem})
+              {parcelDraft.items.length > 0 ? ` (${inr(draftSubtotal(parcelDraft))})` : ''}
             </button>
           </div>
         </div>
 
-        <div className="table-strip-wrap">
-          <div className="table-strip-head">
-            <div className="table-strip-title">
-              <LayoutGrid size={14} />
-              <span>
-                Tables ({occupiedCount}/{TOTAL_TABLES} Occupied)
-              </span>
-              {orderType === 'dine-in' && selectedTable !== null && (
-                <span className="pill pill--table">Table {selectedTable} Selected</span>
-              )}
-              {orderType === 'parcel' && (
-                <span className="pill pill--parcel">Parcel Mode (No Table)</span>
-              )}
+        {orderType === 'dine-in' && (
+          <div className="table-strip-wrap">
+            <div className="table-strip-head">
+              <div className="table-strip-title">
+                <LayoutGrid size={14} />
+                <span>
+                  Tables ({occupiedCount}/{TOTAL_TABLES} Occupied)
+                </span>
+                {selectedTable !== null && (
+                  <span className="pill pill--table">Table {selectedTable} Selected</span>
+                )}
+              </div>
+              <div className="table-strip-meta">
+                <button
+                  type="button"
+                  className="btn btn--outline btn--sm"
+                  onClick={() => setShowTables((v) => !v)}
+                >
+                  {showTables ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  {showTables ? 'Hide Tables' : 'Show Tables'}
+                </button>
+              </div>
             </div>
-            <div className="table-strip-meta">
-              <button
-                type="button"
-                className={`btn btn--sm ${orderType === 'parcel' ? 'btn--maroon' : 'btn--outline'}`}
-                onClick={() => handleSelectTable(null)}
-              >
-                Parcel Order
-                {parcelDraft.items.length > 0 ? ` (${inr(draftSubtotal(parcelDraft))})` : ''}
-              </button>
-              <button
-                type="button"
-                className="btn btn--outline btn--sm"
-                onClick={() => setShowTables((v) => !v)}
-              >
-                {showTables ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                {showTables ? 'Hide Tables' : 'Show Tables'}
-              </button>
-            </div>
-          </div>
 
-          {showTables && (
-            <div className="table-grid" role="group" aria-label="Select table">
-              {TABLE_NUMBERS.map((num) => {
-                const order = tableOrders[String(num)];
-                const isOccupied = Boolean(order && order.items.length > 0);
-                const isActive = selectedTable === num;
-                const amt = isOccupied ? draftSubtotal(order) : 0;
-                return (
-                  <button
-                    key={num}
-                    type="button"
-                    className={`table-btn ${isOccupied ? 'is-occupied' : ''} ${isActive ? 'is-active' : ''}`}
-                    onClick={() => handleSelectTable(num)}
-                    title={
-                      isOccupied
-                        ? `Table ${num} — ${order.items.reduce((s, i) => s + i.qty, 0)} item(s), ${inr(amt)}`
-                        : `Table ${num} — Free`
-                    }
-                  >
-                    <span className="table-btn-label tabular">T{num}</span>
-                    {isOccupied && <span className="table-btn-amt tabular">{inr(amt)}</span>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+            {showTables && (
+              <div className="table-grid" role="group" aria-label="Select table">
+                {TABLE_NUMBERS.map((num) => {
+                  const order = tableOrders[String(num)];
+                  const isOccupied = Boolean(order && order.items.length > 0);
+                  const isActive = selectedTable === num;
+                  const amt = isOccupied ? draftSubtotal(order) : 0;
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      className={`table-btn ${isOccupied ? 'is-occupied' : ''} ${isActive ? 'is-active' : ''}`}
+                      onClick={() => handleSelectTable(num)}
+                      title={
+                        isOccupied
+                          ? `Table ${num} — ${order.items.reduce((s, i) => s + i.qty, 0)} item(s), ${inr(amt)}`
+                          : `Table ${num} — Free`
+                      }
+                    >
+                      <span className="table-btn-label tabular">T{num}</span>
+                      {isOccupied && <span className="table-btn-amt tabular">{inr(amt)}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="cat-strip">
           {MENU_CATEGORIES.map((c) => (
@@ -477,8 +479,8 @@ export function PosPage({
 
         {needsTableSelection && (
           <div className="pos-table-guard">
-            Select a table (<strong>T1–T20</strong>) above to add Dine-In items, or click{' '}
-            <strong>Parcel (+₹{settings.parcelChargePerItem})</strong> for a takeaway order.
+            Select a table (<strong>T1–T20</strong>) above to add Dine-In items, or switch to{' '}
+            <strong>Self Service</strong> / <strong>Parcel (+₹{settings.parcelChargePerItem})</strong>.
           </div>
         )}
 
@@ -513,9 +515,11 @@ export function PosPage({
             <h2>
               {orderType === 'parcel'
                 ? 'Parcel Order'
-                : selectedTable !== null
-                  ? `Table ${selectedTable} Order`
-                  : 'Select a Table'}
+                : orderType === 'self-service'
+                  ? 'Self Service Order'
+                  : selectedTable !== null
+                    ? `Table ${selectedTable} Order`
+                    : 'Select a Table'}
             </h2>
             <div style={{ fontSize: '0.68rem', color: 'var(--brass)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
               {user.displayName} · {new Date().toLocaleDateString('en-IN')}
@@ -529,9 +533,11 @@ export function PosPage({
               title={
                 orderType === 'parcel'
                   ? 'Clear Parcel Order'
-                  : selectedTable !== null
-                    ? `Clear Table ${selectedTable}`
-                    : 'Clear cart'
+                  : orderType === 'self-service'
+                    ? 'Clear Self Service Order'
+                    : selectedTable !== null
+                      ? `Clear Table ${selectedTable}`
+                      : 'Clear cart'
               }
             >
               <Trash2 size={14} /> Clear
@@ -545,7 +551,7 @@ export function PosPage({
               <ShoppingCart size={28} opacity={0.4} />
               <div>
                 {needsTableSelection
-                  ? 'Select a table (T1–T20) or switch to Parcel'
+                  ? 'Select a table (T1–T20), Self Service, or Parcel'
                   : 'Tap menu items to add to bill'}
               </div>
             </div>
@@ -731,14 +737,14 @@ export function PosPage({
               style={{ width: '100%' }}
               disabled={!cart.length}
               onClick={handleSendKitchen}
-              title="Prints up to 3 duplicate bills to Kitchen Printer: (1) Dosas, (2) Idly/Vada/Pongal, (3) Poori/Chapathi/Others"
+              title="Prints up to 4 separate slips to Kitchen Printer: (1) Dosas, (2) Idly & Vada, (3) Pongal, (4) Poori/Chapathi/Others"
             >
               <UtensilsCrossed size={16} />
               {pendingKitchenCount > 0
                 ? `Send to Kitchen (${pendingKitchenCount} new)`
                 : cart.length > 0
                   ? 'Reprint Kitchen Slips (KOT)'
-                  : 'Send to Kitchen (3-Slip KOT)'}
+                  : 'Send to Kitchen (4-Slip KOT)'}
             </button>
 
             <button

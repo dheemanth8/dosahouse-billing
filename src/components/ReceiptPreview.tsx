@@ -1,6 +1,6 @@
 import { Printer, X } from 'lucide-react';
 import type { BillRecord, PrinterSettings } from '../types';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, formatOrderType } from '../lib/format';
 
 export function ReceiptPreview({
   bill,
@@ -44,7 +44,7 @@ export function ReceiptPreview({
             <hr style={{ border: 'none', borderTop: '1px dashed #000', margin: '6px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
               <span>{bill.billNumber}</span>
-              <span>{bill.orderType === 'parcel' ? 'PARCEL' : 'DINE-IN'}</span>
+              <span>{formatOrderType(bill.orderType).toUpperCase()}</span>
             </div>
             <div>{formatDateTime(bill.createdAt)}</div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>

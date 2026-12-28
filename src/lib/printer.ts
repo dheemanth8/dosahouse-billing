@@ -1,6 +1,6 @@
 import type { BillRecord, CartItem, KitchenSlip, MenuItem, OrderType, PrinterSettings } from '../types';
 import { KITCHEN_GROUPS, getKitchenGroupForItem } from '../data/menuData';
-import { formatDateTime, roundMoney } from './format';
+import { formatDateTime, formatOrderType, roundMoney } from './format';
 
 export interface DailySalesReportInput {
   label: string;
@@ -174,7 +174,7 @@ export function buildReceiptHtml(bill: BillRecord, settings: PrinterSettings): s
   ${bill.status === 'void' ? `<div class="void-stamp">*** VOID / CANCELLED ***</div>` : ''}
 
   <div class="sep"></div>
-  <div class="meta"><span class="bold">${esc(bill.billNumber)}</span><span>${esc(bill.orderType === 'parcel' ? 'PARCEL' : 'DINE-IN')}</span></div>
+  <div class="meta"><span class="bold">${esc(bill.billNumber)}</span><span>${esc(formatOrderType(bill.orderType).toUpperCase())}</span></div>
   <div class="meta"><span>${esc(formatDateTime(bill.createdAt))}</span></div>
   <div class="meta"><span>Staff: ${esc(bill.cashierName)}</span><span>Pay: ${esc(bill.paymentMode.toUpperCase())}</span></div>
   ${bill.smartCard ? `<div class="meta"><span>Card: ${esc(bill.smartCard.rdh_code)}</span><span>${esc(bill.smartCard.full_name)}</span></div>` : ''}
@@ -435,8 +435,10 @@ export function buildKitchenSlipHtml(slip: KitchenSlip, settings: PrinterSetting
   const tableLabel = slip.tableNumber
     ? `TABLE ${slip.tableNumber}`
     : slip.orderType === 'parcel'
-      ? 'COUNTER PARCEL'
-      : 'COUNTER ORDER';
+      ? 'PARCEL'
+      : slip.orderType === 'self-service'
+        ? 'SELF SERVICE'
+        : 'COUNTER ORDER';
 
   const rows = slip.items
     .map(
@@ -530,7 +532,7 @@ export function buildKitchenSlipHtml(slip: KitchenSlip, settings: PrinterSetting
     <span>By: ${esc(slip.cashierName)}</span>
   </div>
   <div class="meta">
-    <span class="bold">Mode: ${esc(slip.orderType === 'parcel' ? 'PARCEL' : 'DINE-IN')}</span>
+    <span class="bold">Mode: ${esc(formatOrderType(slip.orderType).toUpperCase())}</span>
     <span>Items: ${slip.items.reduce((s, i) => s + i.qty, 0)}</span>
   </div>
 

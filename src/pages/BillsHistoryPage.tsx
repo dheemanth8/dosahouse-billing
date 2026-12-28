@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Ban, FileSpreadsheet, Printer, Search, Trash2 } from 'lucide-react';
 import { exportBillsToExcel } from '../lib/excel';
-import { formatDateOnly, formatDateTime, inr, toLocalDateKey } from '../lib/format';
+import { formatDateOnly, formatDateTime, formatOrderType, inr, toLocalDateKey } from '../lib/format';
 import type { BillRecord, StaffUser } from '../types';
 
 export function BillsHistoryPage({
@@ -126,7 +126,17 @@ export function BillsHistoryPage({
                       {b.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
                     </td>
                     <td>
-                      <span className={`pill ${b.orderType === 'parcel' ? 'pill--parcel' : 'pill--dine'}`}>{b.orderType}</span>
+                      <span
+                        className={`pill ${
+                          b.orderType === 'parcel'
+                            ? 'pill--parcel'
+                            : b.orderType === 'self-service'
+                              ? 'pill--self'
+                              : 'pill--dine'
+                        }`}
+                      >
+                        {formatOrderType(b.orderType)}
+                      </span>
                       {b.tableNumber ? <span className="pill pill--table tabular">T{b.tableNumber}</span> : null}
                     </td>
                     <td>{b.smartCard ? `${b.smartCard.rdh_code}` : '—'}</td>

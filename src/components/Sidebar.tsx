@@ -31,7 +31,7 @@ export function Sidebar({
   const items: Array<{ id: AppView; label: string; icon: typeof ShoppingBag; adminOnly?: boolean }> = [
     { id: 'pos', label: 'Order & Billing', icon: ShoppingBag },
     { id: 'dashboard', label: 'Daily Sales', icon: LayoutDashboard, adminOnly: true },
-    { id: 'bills', label: 'Bill History', icon: ReceiptText },
+    { id: 'bills', label: 'Bill History', icon: ReceiptText, adminOnly: true },
     { id: 'printers', label: 'Printers', icon: Printer },
     { id: 'menu', label: 'Menu Card', icon: BookOpen, adminOnly: true },
     { id: 'staff', label: 'Staff Logins', icon: Users, adminOnly: true },

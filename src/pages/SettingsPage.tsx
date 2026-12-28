@@ -98,7 +98,7 @@ export function SettingsPage({
           </div>
 
           <div className="field">
-            <label>Kitchen Printer (3-Slip KOT: Dosas / Idly-Vada-Pongal / Poori-Others)</label>
+            <label>Kitchen Printer (4-Slip KOT: Dosas / Idly-Vada / Pongal / Others)</label>
             <select
               value={form.kitchenPrinterName}
               onChange={(e) => setForm({ ...form, kitchenPrinterName: e.target.value })}
