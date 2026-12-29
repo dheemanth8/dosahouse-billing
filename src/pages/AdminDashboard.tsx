@@ -44,6 +44,8 @@ export function AdminDashboard({
   const stats = useMemo(() => {
     const revenue = roundMoney(paid.reduce((s, b) => s + b.grandTotal, 0));
     const discount = roundMoney(paid.reduce((s, b) => s + b.discountAmount, 0));
+    const cashbackCredited = roundMoney(paid.reduce((s, b) => s + Number(b.cashbackCredited || 0), 0));
+    const walletRedeemed = roundMoney(paid.reduce((s, b) => s + Number(b.walletRedeemed || 0), 0));
     const parcelCharges = roundMoney(paid.reduce((s, b) => s + b.parcelTotal, 0));
     const avgBill = paid.length ? roundMoney(revenue / paid.length) : 0;
     const cash = roundMoney(paid.filter((b) => b.paymentMode === 'cash').reduce((s, b) => s + b.grandTotal, 0));
@@ -64,7 +66,21 @@ export function AdminDashboard({
     const topItems = Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 8);
     const maxQty = topItems[0]?.qty || 1;
 
-    return { revenue, discount, parcelCharges, avgBill, cash, upi, card, smartCardBills, parcelBills, topItems, maxQty };
+    return {
+      revenue,
+      discount,
+      cashbackCredited,
+      walletRedeemed,
+      parcelCharges,
+      avgBill,
+      cash,
+      upi,
+      card,
+      smartCardBills,
+      parcelBills,
+      topItems,
+      maxQty,
+    };
   }, [paid]);
 
   const handleExport = async () => {
@@ -149,9 +165,12 @@ export function AdminDashboard({
           <div className="kpi-sub">{stats.parcelBills} parcel order{stats.parcelBills === 1 ? '' : 's'}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Smart Card Discounts</div>
-          <div className="kpi-val tabular" style={{ color: 'var(--veg-green)' }}>{inr(stats.discount)}</div>
-          <div className="kpi-sub">{stats.smartCardBills} Smart Card bill{stats.smartCardBills === 1 ? '' : 's'}</div>
+          <div className="kpi-label">Cashback Credited</div>
+          <div className="kpi-val tabular" style={{ color: 'var(--veg-green)' }}>{inr(stats.cashbackCredited, 2)}</div>
+          <div className="kpi-sub">
+            {stats.smartCardBills} Smart Card bill{stats.smartCardBills === 1 ? '' : 's'}
+            {stats.walletRedeemed > 0 ? ` · ${inr(stats.walletRedeemed)} redeemed` : ''}
+          </div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Parcel Charges</div>

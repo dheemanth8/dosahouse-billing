@@ -1,12 +1,59 @@
-/* Connects ONLY the optional Smart Card lookup (5% < ₹1,000, 10% >= ₹1,000) to the website's Supabase database.
- * All bills & sales stay strictly local on the Windows laptop (with Excel export). */
+/* Connects the Raja's Dosa House Smart Card Cashback Wallet to Supabase.
+ * - Safe read-only lookup (`lookup_smart_card`) uses the public anon key.
+ * - Privileged wallet mutations (`redeem_wallet_balance`, `credit_wallet_cashback`)
+ *   run EXCLUSIVELY inside the authenticated Electron main process using server-side
+ *   SUPABASE_SERVICE_ROLE_KEY — NEVER exposed in frontend/renderer code. */
 
 import { createClient } from '@supabase/supabase-js';
-import type { PrinterSettings, SmartCardMember } from '../types';
-import { isValidIndianMobile, normalizeMobile } from './format';
+import type {
+  PrinterSettings,
+  SmartCardMember,
+  WalletCreditResponse,
+  WalletRedeemResponse,
+  WalletStatus,
+  WalletTransaction,
+} from '../types';
+import { isValidIndianMobile, normalizeMobile, roundMoney } from './format';
 
 export function isSmartCardCloudReady(settings: PrinterSettings): boolean {
   return Boolean(settings.supabaseUrl.trim() && settings.supabaseAnonKey.trim());
+}
+
+function normalizeWalletHistory(raw: unknown): WalletTransaction[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => ({
+      id: entry.id ? String(entry.id) : undefined,
+      txn_type:
+        entry.txn_type === 'wallet_redeem' ? 'wallet_redeem' : 'cashback_credit',
+      bill_amount: entry.bill_amount !== undefined ? Number(entry.bill_amount || 0) : undefined,
+      cashback_pct: entry.cashback_pct !== undefined ? Number(entry.cashback_pct || 0) : undefined,
+      amount: roundMoney(Number(entry.amount || 0)),
+      balance_after: roundMoney(Number(entry.balance_after || 0)),
+      note: entry.note ? String(entry.note) : undefined,
+      created_at: String(entry.created_at || new Date().toISOString()),
+    }));
+}
+
+export function normalizeMember(
+  raw: Record<string, unknown>,
+  fallbackMobile: string,
+  source: 'supabase' | 'local',
+): SmartCardMember {
+  return {
+    rdh_code: String(raw.rdh_code || ''),
+    full_name: String(raw.full_name || ''),
+    mobile: String(raw.mobile || fallbackMobile || ''),
+    status: raw.status === 'paused' ? 'paused' : 'active',
+    discount_pct: Number(raw.discount_pct || 10),
+    wallet_balance: roundMoney(Number(raw.wallet_balance || 0)),
+    total_cashback_earned: roundMoney(Number(raw.total_cashback_earned || 0)),
+    created_at: String(raw.created_at || new Date().toISOString()),
+    total_visits: Number(raw.total_visits || 0),
+    wallet_history: normalizeWalletHistory(raw.wallet_history),
+    source,
+  };
 }
 
 export async function lookupSmartCard(
@@ -22,7 +69,7 @@ export async function lookupSmartCard(
   const normalizedCode = trimmed.toUpperCase();
   const mobile = normalizeMobile(trimmed);
 
-  // 1. Try live Supabase database (connected to the Raja's Dosa House website)
+  // 1. Try live Supabase database (safe anon RPC: lookup_smart_card)
   if (isSmartCardCloudReady(settings) && isValidIndianMobile(mobile)) {
     try {
       const client = createClient(
@@ -34,16 +81,7 @@ export async function lookupSmartCard(
       if (!error && data && data.ok && data.member) {
         return {
           ok: true,
-          member: {
-            rdh_code: data.member.rdh_code,
-            full_name: data.member.full_name,
-            mobile,
-            status: data.member.status,
-            discount_pct: Number(data.member.discount_pct || settings.smartCardDiscountPct || 10),
-            created_at: data.member.created_at,
-            total_visits: Number(data.member.total_visits || 0),
-            source: 'supabase',
-          },
+          member: normalizeMember(data.member as Record<string, unknown>, mobile, 'supabase'),
         };
       }
       if (!error && data && !data.ok) {
@@ -61,7 +99,16 @@ export async function lookupSmartCard(
       m.rdh_code.toUpperCase() === normalizedCode,
   );
   if (localMatch) {
-    return { ok: true, member: { ...localMatch, source: 'local' } };
+    return {
+      ok: true,
+      member: {
+        ...localMatch,
+        wallet_balance: roundMoney(Number(localMatch.wallet_balance || 0)),
+        total_cashback_earned: roundMoney(Number(localMatch.total_cashback_earned || 0)),
+        wallet_history: normalizeWalletHistory(localMatch.wallet_history),
+        source: 'local',
+      },
+    };
   }
 
   if (!isSmartCardCloudReady(settings)) {
@@ -75,6 +122,59 @@ export async function lookupSmartCard(
     ok: false,
     error: 'No matching Smart Card found (check the 10-digit mobile number or internet connection).',
   };
+}
+
+export async function getWalletBackendStatus(): Promise<WalletStatus> {
+  if (window.rdhDesktop?.isElectron && window.rdhDesktop.getWalletStatus) {
+    return window.rdhDesktop.getWalletStatus();
+  }
+  return { ok: true, configured: false, mode: 'none', authenticated: false };
+}
+
+export async function redeemSmartCardWallet(params: {
+  mobile: string;
+  amount: number;
+  note?: string;
+}): Promise<WalletRedeemResponse> {
+  const cleanMobile = normalizeMobile(params.mobile);
+  if (!isValidIndianMobile(cleanMobile)) {
+    return { ok: false, error: 'Valid 10-digit mobile number is required to redeem wallet balance.' };
+  }
+  if (!window.rdhDesktop?.isElectron || !window.rdhDesktop.redeemWalletBalance) {
+    return {
+      ok: false,
+      error:
+        'Secure wallet backend is only available inside the Electron desktop app (service_role is never exposed in browser code).',
+    };
+  }
+  return window.rdhDesktop.redeemWalletBalance({
+    mobile: cleanMobile,
+    amount: roundMoney(params.amount),
+    note: params.note,
+  });
+}
+
+export async function creditSmartCardCashback(params: {
+  mobile: string;
+  billAmount: number;
+  note?: string;
+}): Promise<WalletCreditResponse> {
+  const cleanMobile = normalizeMobile(params.mobile);
+  if (!isValidIndianMobile(cleanMobile)) {
+    return { ok: false, error: 'Valid 10-digit mobile number is required to credit wallet cashback.' };
+  }
+  if (!window.rdhDesktop?.isElectron || !window.rdhDesktop.creditWalletCashback) {
+    return {
+      ok: false,
+      error:
+        'Secure wallet backend is only available inside the Electron desktop app (service_role is never exposed in browser code).',
+    };
+  }
+  return window.rdhDesktop.creditWalletCashback({
+    mobile: cleanMobile,
+    billAmount: roundMoney(params.billAmount),
+    note: params.note,
+  });
 }
 
 export async function testSupabaseConnection(

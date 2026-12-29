@@ -18,6 +18,8 @@ export interface SalesSummaryData {
   itemsSubtotal: number;
   parcelTotal: number;
   discountTotal: number;
+  walletRedeemedTotal: number;
+  cashbackCreditedTotal: number;
   taxTotal: number;
   netSales: number;
   avgBill: number;
@@ -39,6 +41,8 @@ export function computeSalesSummary(bills: BillRecord[]): SalesSummaryData {
   const itemsSubtotal = roundMoney(paid.reduce((s, b) => s + b.itemsSubtotal, 0));
   const parcelTotal = roundMoney(paid.reduce((s, b) => s + b.parcelTotal, 0));
   const discountTotal = roundMoney(paid.reduce((s, b) => s + b.discountAmount, 0));
+  const walletRedeemedTotal = roundMoney(paid.reduce((s, b) => s + Number(b.walletRedeemed || 0), 0));
+  const cashbackCreditedTotal = roundMoney(paid.reduce((s, b) => s + Number(b.cashbackCredited || 0), 0));
   const taxTotal = roundMoney(paid.reduce((s, b) => s + b.taxAmount, 0));
   const netSales = roundMoney(paid.reduce((s, b) => s + b.grandTotal, 0));
   const avgBill = paid.length ? roundMoney(netSales / paid.length) : 0;
@@ -71,6 +75,8 @@ export function computeSalesSummary(bills: BillRecord[]): SalesSummaryData {
     itemsSubtotal,
     parcelTotal,
     discountTotal,
+    walletRedeemedTotal,
+    cashbackCreditedTotal,
     taxTotal,
     netSales,
     avgBill,
@@ -195,10 +201,20 @@ export function buildReceiptHtml(bill: BillRecord, settings: PrinterSettings): s
   <div class="sep"></div>
   <div class="tot-row"><span>Items Subtotal</span><span>Rs.${money(bill.itemsSubtotal)}</span></div>
   ${bill.parcelTotal > 0 ? `<div class="tot-row"><span>Parcel Charges</span><span>Rs.${money(bill.parcelTotal)}</span></div>` : ''}
-  ${bill.discountAmount > 0 ? `<div class="tot-row bold"><span>Smart Card (${bill.discountPct}%)</span><span>-Rs.${money(bill.discountAmount)}</span></div>` : ''}
+  ${bill.discountAmount > 0 ? `<div class="tot-row bold"><span>Legacy Discount (${bill.discountPct}%)</span><span>-Rs.${money(bill.discountAmount)}</span></div>` : ''}
   ${bill.taxAmount > 0 ? `<div class="tot-row"><span>GST (${bill.taxPct}%)</span><span>Rs.${money(bill.taxAmount)}</span></div>` : ''}
   <div class="double-sep"></div>
-  <div class="tot-row grand"><span>TOTAL</span><span>Rs.${money(bill.grandTotal)}</span></div>
+  <div class="tot-row grand"><span>FULL BILL</span><span>Rs.${money(bill.grandTotal)}</span></div>
+  ${(bill.walletRedeemed || 0) > 0 ? `<div class="tot-row bold"><span>Wallet Used</span><span>-Rs.${money(bill.walletRedeemed || 0)}</span></div>` : ''}
+  ${(bill.walletRedeemed || 0) > 0 ? `<div class="tot-row bold"><span>${esc(bill.paymentMode.toUpperCase())} Collected</span><span>Rs.${money(bill.amountCollected ?? Math.max(0, bill.grandTotal - (bill.walletRedeemed || 0)))}</span></div>` : ''}
+  ${
+    bill.smartCard
+      ? `<div class="sep"></div>
+  <div class="center bold sub">SMART CARD WALLET</div>
+  ${(bill.cashbackCredited || 0) > 0 ? `<div class="tot-row bold"><span>Cashback Credited (${bill.cashbackPct || 0}%)</span><span>+Rs.${money(bill.cashbackCredited || 0)}</span></div>` : ''}
+  ${bill.walletBalanceAfter !== undefined || bill.smartCard.walletBalanceAfter !== undefined ? `<div class="tot-row bold"><span>Updated Wallet Bal</span><span>Rs.${money(bill.walletBalanceAfter ?? bill.smartCard.walletBalanceAfter ?? 0)}</span></div>` : ''}`
+      : ''
+  }
   <div class="double-sep"></div>
 
   ${bill.note ? `<div class="sub">Note: ${esc(bill.note)}</div><div class="sep"></div>` : ''}
@@ -361,7 +377,9 @@ export function buildDailySalesHtml(
   <div class="sep"></div>
   <div class="tot-row"><span>Items Subtotal</span><span>Rs.${money(summary.itemsSubtotal)}</span></div>
   ${summary.parcelTotal > 0 ? `<div class="tot-row"><span>Parcel Charges</span><span>Rs.${money(summary.parcelTotal)}</span></div>` : ''}
-  ${summary.discountTotal > 0 ? `<div class="tot-row bold"><span>Smart Card Disc.</span><span>-Rs.${money(summary.discountTotal)}</span></div>` : ''}
+  ${summary.discountTotal > 0 ? `<div class="tot-row bold"><span>Legacy Discount</span><span>-Rs.${money(summary.discountTotal)}</span></div>` : ''}
+  ${summary.walletRedeemedTotal > 0 ? `<div class="tot-row"><span>Wallet Redeemed</span><span>Rs.${money(summary.walletRedeemedTotal)}</span></div>` : ''}
+  ${summary.cashbackCreditedTotal > 0 ? `<div class="tot-row bold"><span>Cashback Credited</span><span>+Rs.${money(summary.cashbackCreditedTotal)}</span></div>` : ''}
   ${summary.taxTotal > 0 ? `<div class="tot-row"><span>GST / Tax</span><span>Rs.${money(summary.taxTotal)}</span></div>` : ''}
   <div class="double-sep"></div>
   <div class="tot-row grand"><span>NET SALES</span><span>Rs.${money(summary.netSales)}</span></div>

@@ -38,14 +38,28 @@ export interface CartItem {
   parcelCharge: number;
 }
 
+export interface WalletTransaction {
+  id?: string;
+  txn_type: 'cashback_credit' | 'wallet_redeem';
+  bill_amount?: number;
+  cashback_pct?: number;
+  amount: number;
+  balance_after: number;
+  note?: string;
+  created_at: string;
+}
+
 export interface SmartCardMember {
   rdh_code: string;
   full_name: string;
   mobile?: string;
   status: 'active' | 'paused';
   discount_pct: number;
+  wallet_balance: number;
+  total_cashback_earned: number;
   created_at: string;
   total_visits: number;
+  wallet_history?: WalletTransaction[];
   source?: 'supabase' | 'local';
 }
 
@@ -69,6 +83,7 @@ export interface TableOrder {
   items: CartItem[];
   note: string;
   smartCard: SmartCardMember | null;
+  walletRedeemAmount?: number;
   paymentMode: PaymentMode;
   kitchenSent?: Record<string, number>;
   updatedAt: string;
@@ -91,6 +106,12 @@ export interface BillRecord {
   taxPct: number;
   taxAmount: number;
   grandTotal: number;
+  walletRedeemed?: number;
+  amountCollected?: number;
+  cashbackPct?: number;
+  cashbackCredited?: number;
+  walletBalanceAfter?: number;
+  walletSyncError?: string;
   paymentMode: PaymentMode;
   note: string;
   status: 'paid' | 'void';
@@ -100,6 +121,8 @@ export interface BillRecord {
     full_name: string;
     mobile?: string;
     syncedToSupabase: boolean;
+    walletBalanceAfter?: number;
+    totalCashbackEarned?: number;
   };
 }
 
@@ -142,6 +165,30 @@ export interface DesktopPrinter {
   status?: number;
 }
 
+export interface WalletStatus {
+  ok: boolean;
+  configured: boolean;
+  mode: 'server-env' | 'server-file' | 'none';
+  envFilePath?: string;
+  authenticated?: boolean;
+}
+
+export interface WalletRedeemResponse {
+  ok: boolean;
+  redeemed?: number;
+  member?: Partial<SmartCardMember>;
+  error?: string;
+}
+
+export interface WalletCreditResponse {
+  ok: boolean;
+  credited?: number;
+  cashback_pct?: number;
+  bill_paid?: number;
+  member?: Partial<SmartCardMember>;
+  error?: string;
+}
+
 export interface DesktopBridge {
   isElectron: boolean;
   loadDb: () => Promise<LocalDatabase | null>;
@@ -156,6 +203,19 @@ export interface DesktopBridge {
     paperWidthMm: 58 | 80;
     silent: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
+  authLogin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  authLogout: () => Promise<{ ok: boolean }>;
+  getWalletStatus: () => Promise<WalletStatus>;
+  redeemWalletBalance: (opts: {
+    mobile: string;
+    amount: number;
+    note?: string;
+  }) => Promise<WalletRedeemResponse>;
+  creditWalletCashback: (opts: {
+    mobile: string;
+    billAmount: number;
+    note?: string;
+  }) => Promise<WalletCreditResponse>;
 }
 
 declare global {

@@ -110,8 +110,20 @@ export function DailySalesPreview({
             )}
             {summary.discountTotal > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                <span>Smart Card Disc.</span>
+                <span>Legacy Discount</span>
                 <span>-Rs.{summary.discountTotal.toFixed(2)}</span>
+              </div>
+            )}
+            {summary.walletRedeemedTotal > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Wallet Redeemed</span>
+                <span>Rs.{summary.walletRedeemedTotal.toFixed(2)}</span>
+              </div>
+            )}
+            {summary.cashbackCreditedTotal > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                <span>Cashback Credited</span>
+                <span>+Rs.{summary.cashbackCreditedTotal.toFixed(2)}</span>
               </div>
             )}
             {summary.taxTotal > 0 && (

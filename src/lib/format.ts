@@ -17,6 +17,13 @@ export function getSmartCardDiscountPct(itemsSubtotal: number): number {
     : DISCOUNT_BELOW_THRESHOLD_PCT;
 }
 
+export function getSmartCardCashbackPct(paidAmount: number): number {
+  if (paidAmount <= 0) return 0;
+  return paidAmount >= DISCOUNT_THRESHOLD_AMOUNT
+    ? DISCOUNT_ABOVE_THRESHOLD_PCT
+    : DISCOUNT_BELOW_THRESHOLD_PCT;
+}
+
 export function inr(amount: number, decimals = 0): string {
   return (
     '₹' +

@@ -111,8 +111,8 @@ export function BillsHistoryPage({
                   <th>Items</th>
                   <th>Type</th>
                   <th>Smart Card</th>
-                  <th>Discount</th>
-                  <th>Total</th>
+                  <th>Wallet / Cashback</th>
+                  <th>Full Bill</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -140,8 +140,25 @@ export function BillsHistoryPage({
                       {b.tableNumber ? <span className="pill pill--table tabular">T{b.tableNumber}</span> : null}
                     </td>
                     <td>{b.smartCard ? `${b.smartCard.rdh_code}` : '—'}</td>
-                    <td className="tabular" style={{ color: b.discountAmount > 0 ? 'var(--veg-green)' : 'var(--muted)' }}>
-                      {b.discountAmount > 0 ? `-${inr(b.discountAmount)}` : '—'}
+                    <td className="tabular" style={{ fontSize: '0.76rem' }}>
+                      {(b.walletRedeemed || 0) > 0 && (
+                        <div style={{ color: 'var(--danger)', fontWeight: 700 }}>
+                          −{inr(b.walletRedeemed || 0, 2)} used
+                        </div>
+                      )}
+                      {(b.cashbackCredited || 0) > 0 && (
+                        <div style={{ color: 'var(--veg-green)', fontWeight: 700 }}>
+                          +{inr(b.cashbackCredited || 0, 2)} CB
+                        </div>
+                      )}
+                      {b.discountAmount > 0 && (
+                        <div style={{ color: 'var(--muted)' }}>
+                          −{inr(b.discountAmount, 2)} disc
+                        </div>
+                      )}
+                      {!(b.walletRedeemed || 0) && !(b.cashbackCredited || 0) && !b.discountAmount && (
+                        <span style={{ color: 'var(--muted)' }}>—</span>
+                      )}
                     </td>
                     <td className="tabular"><strong>{inr(b.grandTotal)}</strong></td>
                     <td><span className={`pill ${b.status === 'paid' ? 'pill--paid' : 'pill--void'}`}>{b.status}</span></td>

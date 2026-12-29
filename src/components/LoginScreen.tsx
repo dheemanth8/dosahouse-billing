@@ -9,7 +9,7 @@ export function LoginScreen({
   onLogin,
 }: {
   users: StaffUser[];
-  onLogin: (user: StaffUser) => void;
+  onLogin: (user: StaffUser, rawPassword: string) => void;
 }) {
   const [roleTab, setRoleTab] = useState<UserRole>('cashier');
   const [username, setUsername] = useState('');
@@ -38,7 +38,7 @@ export function LoginScreen({
       setError(`This account belongs to ${match.role.toUpperCase()} login. Switch tab above.`);
       return;
     }
-    onLogin(match);
+    onLogin(match, password);
   };
 
   return (
@@ -53,8 +53,8 @@ export function LoginScreen({
           </h1>
           <p className="login-sub">
             Fast offline-first Windows POS designed for Raja’s Dosa House. Instant thermal receipt
-            printing, optional Smart Card 10% verification synced with your website, and one-click
-            Excel sales reports.
+            printing, Smart Card Cashback Wallet synced with your website, and one-click Excel
+            sales reports.
           </p>
         </div>
         <div className="login-meta">

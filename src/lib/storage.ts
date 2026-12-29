@@ -78,7 +78,14 @@ export async function loadDatabase(): Promise<LocalDatabase> {
       lastBillSeq: Number(raw.lastBillSeq || 0),
       users: Array.isArray(raw.users) && raw.users.length ? raw.users : DEFAULT_USERS,
       bills: Array.isArray(raw.bills) ? raw.bills : [],
-      cachedMembers: Array.isArray(raw.cachedMembers) ? raw.cachedMembers : [],
+      cachedMembers: Array.isArray(raw.cachedMembers)
+        ? raw.cachedMembers.map((m) => ({
+            ...m,
+            wallet_balance: Number(m.wallet_balance || 0),
+            total_cashback_earned: Number(m.total_cashback_earned || 0),
+            wallet_history: Array.isArray(m.wallet_history) ? m.wallet_history : [],
+          }))
+        : [],
       tableOrders: raw.tableOrders && typeof raw.tableOrders === 'object' ? raw.tableOrders : {},
       menuItems:
         Array.isArray(raw.menuItems) && raw.menuItems.length

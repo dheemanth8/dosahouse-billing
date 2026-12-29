@@ -96,7 +96,7 @@ export function ReceiptPreview({
             )}
             {bill.discountAmount > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                <span>Smart Card ({bill.discountPct}%)</span>
+                <span>Legacy Discount ({bill.discountPct}%)</span>
                 <span>-Rs.{bill.discountAmount.toFixed(2)}</span>
               </div>
             )}
@@ -108,9 +108,46 @@ export function ReceiptPreview({
             )}
             <hr style={{ border: 'none', borderTop: '2px solid #000', margin: '6px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: '15px' }}>
-              <span>TOTAL</span>
+              <span>FULL BILL</span>
               <span>Rs.{bill.grandTotal.toFixed(2)}</span>
             </div>
+            {(bill.walletRedeemed || 0) > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginTop: '3px' }}>
+                <span>Wallet Used</span>
+                <span>-Rs.{(bill.walletRedeemed || 0).toFixed(2)}</span>
+              </div>
+            )}
+            {(bill.walletRedeemed || 0) > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                <span>{bill.paymentMode.toUpperCase()} Collected</span>
+                <span>Rs.{(bill.amountCollected ?? Math.max(0, bill.grandTotal - (bill.walletRedeemed || 0))).toFixed(2)}</span>
+              </div>
+            )}
+            {bill.smartCard && (
+              <>
+                <hr style={{ border: 'none', borderTop: '1px dashed #000', margin: '6px 0' }} />
+                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: '10px', marginBottom: '2px' }}>
+                  SMART CARD WALLET
+                </div>
+                {(bill.cashbackCredited || 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                    <span>Cashback Credited ({bill.cashbackPct || 0}%)</span>
+                    <span>+Rs.{(bill.cashbackCredited || 0).toFixed(2)}</span>
+                  </div>
+                )}
+                {(bill.walletBalanceAfter !== undefined || bill.smartCard.walletBalanceAfter !== undefined) && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                    <span>Updated Wallet Bal</span>
+                    <span>Rs.{(bill.walletBalanceAfter ?? bill.smartCard.walletBalanceAfter ?? 0).toFixed(2)}</span>
+                  </div>
+                )}
+                {bill.walletSyncError && (
+                  <div style={{ fontSize: '9.5px', textAlign: 'center', marginTop: '3px' }}>
+                    * Wallet sync pending: {bill.walletSyncError}
+                  </div>
+                )}
+              </>
+            )}
             <hr style={{ border: 'none', borderTop: '2px solid #000', margin: '6px 0' }} />
             {bill.note && <div style={{ fontSize: '10px', marginBottom: '4px' }}>Note: {bill.note}</div>}
             <div style={{ textAlign: 'center', fontSize: '10px', marginTop: '6px' }}>{settings.footerLine}</div>

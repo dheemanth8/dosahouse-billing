@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Database, FolderOpen, Printer, RefreshCw, Save, UserPlus } from 'lucide-react';
-import { testSupabaseConnection } from '../lib/smartcard';
-import type { DesktopPrinter, PrinterSettings, SmartCardMember } from '../types';
+import { getWalletBackendStatus, testSupabaseConnection } from '../lib/smartcard';
+import type { DesktopPrinter, PrinterSettings, SmartCardMember, WalletStatus } from '../types';
 
 export function SettingsPage({
   settings,
@@ -20,12 +20,14 @@ export function SettingsPage({
   const [printers, setPrinters] = useState<DesktopPrinter[]>([]);
   const [paths, setPaths] = useState<{ dataDir: string; dbFile: string; exportsDir: string } | null>(null);
   const [sbStatus, setSbStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [walletStatus, setWalletStatus] = useState<WalletStatus | null>(null);
   const [testing, setTesting] = useState(false);
 
   // Offline demo Smart Card entry
   const [mCode, setMCode] = useState('RDH-1001');
   const [mName, setMName] = useState('');
   const [mMobile, setMMobile] = useState('');
+  const [mBalance, setMBalance] = useState('0');
 
   const loadPrinters = async () => {
     if (!window.rdhDesktop?.isElectron) return;
@@ -41,6 +43,7 @@ export function SettingsPage({
 
   useEffect(() => {
     loadPrinters();
+    getWalletBackendStatus().then(setWalletStatus).catch(() => undefined);
   }, []);
 
   const handleSave = () => {
@@ -195,7 +198,7 @@ export function SettingsPage({
               <input type="number" min={0} max={28} step={0.5} value={form.taxPct} onChange={(e) => setForm({ ...form, taxPct: Number(e.target.value) })} />
             </div>
             <div className="field">
-              <label>Smart Card Discount Rule</label>
+              <label>Smart Card Cashback Rule</label>
               <div
                 style={{
                   padding: '0.62rem 0.75rem',
@@ -206,7 +209,7 @@ export function SettingsPage({
                   fontWeight: 600,
                 }}
               >
-                Below ₹1,000: 5% OFF · ₹1,000+: 10% OFF
+                Full bill paid · Below ₹1,000: 5% Cashback · ₹1,000+: 10% Cashback
               </div>
             </div>
           </div>
@@ -220,7 +223,7 @@ export function SettingsPage({
       <div className="panel">
         <h3><Database size={18} style={{ verticalAlign: 'middle', marginRight: 6 }} />Connect Website Smart Card Database (Supabase)</h3>
         <p style={{ fontSize: '0.84rem', color: 'var(--muted)', marginTop: '-0.5rem' }}>
-          All sales &amp; bills stay strictly on this laptop. Paste your website’s Supabase URL &amp; Anon Key ONLY to verify registered Smart Card customers (5% OFF below ₹1,000 · 10% OFF on ₹1,000+).
+          All sales &amp; bills stay strictly on this laptop. Paste your website’s Supabase URL &amp; <strong>Anon Key</strong> below for safe Smart Card lookup (read-only). For security, the <code>service_role</code> key is <strong>never</strong> stored in the UI — configure it in server env vars (<code>SUPABASE_URL</code> &amp; <code>SUPABASE_SERVICE_ROLE_KEY</code>) or in <code>Documents\RajasDosaHouseBilling\wallet-server.env</code>.
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
           <div className="field">
@@ -256,6 +259,23 @@ export function SettingsPage({
             {sbStatus.text}
           </div>
         )}
+        {walletStatus && (
+          <div
+            className={walletStatus.configured ? 'alert-success' : 'alert-error'}
+            style={{ marginTop: '0.75rem', marginBottom: 0, fontSize: '0.8rem' }}
+          >
+            {walletStatus.configured ? (
+              <>
+                Secure Wallet Backend: <strong>Ready</strong> ({walletStatus.mode === 'server-env' ? 'environment variables' : 'wallet-server.env'}). <code>credit_wallet_cashback</code> &amp; <code>redeem_wallet_balance</code> run strictly inside the Electron main process.
+              </>
+            ) : (
+              <>
+                Secure Wallet Backend: <strong>Not configured</strong>. To enable live wallet redeem/cashback in Supabase, set <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> as environment variables or inside{' '}
+                <code>{walletStatus.envFilePath || 'Documents\\RajasDosaHouseBilling\\wallet-server.env'}</code>, then restart the app.
+              </>
+            )}
+          </div>
+        )}
         {paths && (
           <div style={{ marginTop: '0.8rem', fontSize: '0.76rem', color: 'var(--muted)' }}>
             Local DB: <code>{paths.dbFile}</code>
@@ -287,23 +307,37 @@ export function SettingsPage({
             onChange={(e) => setMMobile(e.target.value)}
             style={{ width: 170, padding: '0.5rem 0.65rem', borderRadius: 6, border: '1px solid var(--ivory-line)' }}
           />
+          <input
+            type="number"
+            min={0}
+            step="1"
+            placeholder="Wallet ₹"
+            value={mBalance}
+            onChange={(e) => setMBalance(e.target.value)}
+            style={{ width: 110, padding: '0.5rem 0.65rem', borderRadius: 6, border: '1px solid var(--ivory-line)' }}
+          />
           <button
             type="button"
             className="btn btn--outline btn--sm"
             onClick={() => {
               if (!mCode.trim() || !mName.trim()) return;
+              const startBal = Math.max(0, Number(mBalance || 0));
               onAddCachedMember({
                 rdh_code: mCode.trim().toUpperCase(),
                 full_name: mName.trim(),
                 mobile: mMobile.trim(),
                 status: 'active',
                 discount_pct: form.smartCardDiscountPct || 10,
+                wallet_balance: startBal,
+                total_cashback_earned: 0,
                 created_at: new Date().toISOString(),
                 total_visits: 1,
+                wallet_history: [],
                 source: 'local',
               });
               setMName('');
               setMMobile('');
+              setMBalance('0');
               onToast('Added Smart Card to offline cache.', 'success');
             }}
           >

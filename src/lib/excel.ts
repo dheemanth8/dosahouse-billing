@@ -17,6 +17,8 @@ export async function exportBillsToExcel(
   // Sheet 1: Summary KPIs
   const totalRevenue = roundMoney(paidBills.reduce((s, b) => s + b.grandTotal, 0));
   const totalDiscount = roundMoney(paidBills.reduce((s, b) => s + b.discountAmount, 0));
+  const totalWalletRedeemed = roundMoney(paidBills.reduce((s, b) => s + Number(b.walletRedeemed || 0), 0));
+  const totalCashbackCredited = roundMoney(paidBills.reduce((s, b) => s + Number(b.cashbackCredited || 0), 0));
   const totalParcel = roundMoney(paidBills.reduce((s, b) => s + b.parcelTotal, 0));
   const cashTotal = roundMoney(
     paidBills.filter((b) => b.paymentMode === 'cash').reduce((s, b) => s + b.grandTotal, 0),
@@ -34,7 +36,9 @@ export async function exportBillsToExcel(
     { Metric: 'Paid Bills Count', Value: paidBills.length },
     { Metric: 'Void Bills Count', Value: bills.filter((b) => b.status === 'void').length },
     { Metric: 'Total Revenue (₹)', Value: totalRevenue },
-    { Metric: 'Smart Card Discounts Given (₹)', Value: totalDiscount },
+    { Metric: 'Wallet Redeemed (₹)', Value: totalWalletRedeemed },
+    { Metric: 'Cashback Credited (₹)', Value: totalCashbackCredited },
+    { Metric: 'Legacy Discounts Given (₹)', Value: totalDiscount },
     { Metric: 'Parcel Charges Collected (₹)', Value: totalParcel },
     { Metric: 'Cash Sales (₹)', Value: cashTotal },
     { Metric: 'UPI Sales (₹)', Value: upiTotal },
@@ -55,8 +59,14 @@ export async function exportBillsToExcel(
     'Smart Card ID': b.smartCard?.rdh_code || '-',
     'Member Name': b.smartCard?.full_name || '-',
     'Discount (₹)': b.discountAmount,
+    'Wallet Used (₹)': Number(b.walletRedeemed || 0),
+    'Amount Collected (₹)': b.amountCollected ?? b.grandTotal,
+    'Cashback %': Number(b.cashbackPct || 0),
+    'Cashback Credited (₹)': Number(b.cashbackCredited || 0),
+    'Updated Wallet Balance (₹)':
+      b.walletBalanceAfter !== undefined ? b.walletBalanceAfter : '-',
     'Tax (₹)': b.taxAmount,
-    'Grand Total (₹)': b.grandTotal,
+    'Full Bill (₹)': b.grandTotal,
     'Payment Mode': b.paymentMode.toUpperCase(),
     Note: b.note || '',
   }));

@@ -8,7 +8,8 @@ import { Sidebar } from './components/Sidebar';
 import type { AppView } from './components/Sidebar';
 import { exportBillsToExcel } from './lib/excel';
 import { MENU_ITEMS } from './data/menuData';
-import { formatDateTime, getSmartCardDiscountPct, inr, roundMoney, toLocalDateKey } from './lib/format';
+import { formatDateTime, getSmartCardCashbackPct, inr, roundMoney, toLocalDateKey } from './lib/format';
+import { creditSmartCardCashback, redeemSmartCardWallet } from './lib/smartcard';
 import {
   buildKitchenSlips,
   printBill,
@@ -195,22 +196,157 @@ export default function App() {
     paymentMode: PaymentMode;
     note: string;
     smartCard: SmartCardMember | null;
-  }): Promise<BillRecord> => {
+    walletRedeemAmount: number;
+  }): Promise<BillRecord | null> => {
     const current = dbRef.current;
     const itemsSubtotal = roundMoney(payload.items.reduce((s, i) => s + i.unitPrice * i.qty, 0));
     const parcelTotal = roundMoney(payload.items.reduce((s, i) => s + i.parcelCharge * i.qty, 0));
     const subtotal = roundMoney(itemsSubtotal + parcelTotal);
-    const discountPct = payload.smartCard ? getSmartCardDiscountPct(itemsSubtotal) : 0;
-    const discountAmount = payload.smartCard ? roundMoney(itemsSubtotal * (discountPct / 100)) : 0;
-    const taxable = Math.max(0, subtotal - discountAmount);
     const taxPct = Number(current.settings.taxPct || 0);
-    const taxAmount = taxPct > 0 ? roundMoney(taxable * (taxPct / 100)) : 0;
-    const grandTotal = roundMoney(taxable + taxAmount);
+    const taxAmount = taxPct > 0 ? roundMoney(subtotal * (taxPct / 100)) : 0;
+    // Cashback Wallet model: NO instant discount deduction. Customer pays full bill.
+    const fullBill = roundMoney(subtotal + taxAmount);
+
+    const card = payload.smartCard;
+    const maxRedeem = card ? roundMoney(Math.min(Math.max(0, Number(card.wallet_balance || 0)), fullBill)) : 0;
+    const walletRedeemed = card
+      ? roundMoney(Math.min(Math.max(0, Number(payload.walletRedeemAmount || 0)), maxRedeem))
+      : 0;
+    const amountCollected = roundMoney(Math.max(0, fullBill - walletRedeemed));
+    const cashbackBaseAmount = amountCollected;
+
+    let cashbackPct = card ? getSmartCardCashbackPct(cashbackBaseAmount) : 0;
+    let cashbackCredited =
+      card && cashbackBaseAmount > 0 ? roundMoney(cashbackBaseAmount * (cashbackPct / 100)) : 0;
+    let walletBalanceAfter: number | undefined;
+    let totalCashbackEarned: number | undefined;
+    let syncedToSupabase = false;
+    let walletSyncError: string | undefined;
+    const nextHistoryEntries = [...(card?.wallet_history || [])];
 
     const nextSeq = current.lastBillSeq + 1;
+    const billNumber = formatBillNumber(nextSeq);
+    const billNote = payload.note
+      ? `${billNumber} · ${payload.note}`
+      : `${billNumber} · ${user?.username || 'cashier'}`;
+
+    if (card) {
+      if (card.source === 'supabase') {
+        const mobile = card.mobile || '';
+        let currentBal = roundMoney(Number(card.wallet_balance || 0));
+        let currentEarned = roundMoney(Number(card.total_cashback_earned || 0));
+        let redeemDone = false;
+
+        // Step 1: Redeem wallet balance FIRST if requested
+        if (walletRedeemed > 0) {
+          const redeemRes = await redeemSmartCardWallet({
+            mobile,
+            amount: walletRedeemed,
+            note: `Wallet redeemed on ${billNote}`,
+          });
+          if (!redeemRes.ok) {
+            toast(`Wallet redeem failed: ${redeemRes.error || 'Please try again.'}`, 'error');
+            return null;
+          }
+          redeemDone = true;
+          currentBal =
+            redeemRes.member?.wallet_balance !== undefined
+              ? roundMoney(Number(redeemRes.member.wallet_balance))
+              : roundMoney(Math.max(0, currentBal - walletRedeemed));
+          walletBalanceAfter = currentBal;
+          nextHistoryEntries.unshift({
+            txn_type: 'wallet_redeem',
+            bill_amount: fullBill,
+            amount: walletRedeemed,
+            balance_after: currentBal,
+            note: `Wallet redeemed on ${billNote}`,
+            created_at: new Date().toISOString(),
+          });
+        }
+
+        // Step 2: Credit cashback on actual amount paid (after wallet redemption)
+        if (cashbackBaseAmount > 0) {
+          const creditRes = await creditSmartCardCashback({
+            mobile,
+            billAmount: cashbackBaseAmount,
+            note: `Bill ${billNote}`,
+          });
+          if (creditRes.ok) {
+            cashbackPct = Number(creditRes.cashback_pct ?? cashbackPct);
+            cashbackCredited = roundMoney(Number(creditRes.credited ?? cashbackCredited));
+            walletBalanceAfter =
+              creditRes.member?.wallet_balance !== undefined
+                ? roundMoney(Number(creditRes.member.wallet_balance))
+                : roundMoney(currentBal + cashbackCredited);
+            totalCashbackEarned =
+              creditRes.member?.total_cashback_earned !== undefined
+                ? roundMoney(Number(creditRes.member.total_cashback_earned))
+                : roundMoney(currentEarned + cashbackCredited);
+            syncedToSupabase = true;
+            nextHistoryEntries.unshift({
+              txn_type: 'cashback_credit',
+              bill_amount: cashbackBaseAmount,
+              cashback_pct: cashbackPct,
+              amount: cashbackCredited,
+              balance_after: walletBalanceAfter,
+              note: `Bill ${billNote}`,
+              created_at: new Date().toISOString(),
+            });
+          } else {
+            walletSyncError = creditRes.error || 'Could not credit cashback to Supabase wallet.';
+            cashbackCredited = 0;
+            walletBalanceAfter = currentBal;
+            totalCashbackEarned = currentEarned;
+            toast(
+              redeemDone
+                ? `Wallet redeemed ${inr(walletRedeemed, 2)}, but cashback credit failed: ${walletSyncError}`
+                : `Bill saved, but wallet cashback failed: ${walletSyncError}`,
+              'error',
+            );
+          }
+        } else {
+          // 100% paid via wallet redemption (nothing left to earn cashback on)
+          syncedToSupabase = redeemDone;
+          totalCashbackEarned = currentEarned;
+          walletBalanceAfter = currentBal;
+        }
+      } else {
+        // Offline / local cache test card fallback
+        let currentBal = roundMoney(Number(card.wallet_balance || 0));
+        let currentEarned = roundMoney(Number(card.total_cashback_earned || 0));
+        if (walletRedeemed > 0) {
+          currentBal = roundMoney(Math.max(0, currentBal - walletRedeemed));
+          nextHistoryEntries.unshift({
+            txn_type: 'wallet_redeem',
+            bill_amount: fullBill,
+            amount: walletRedeemed,
+            balance_after: currentBal,
+            note: `Wallet redeemed on ${billNote} (local)`,
+            created_at: new Date().toISOString(),
+          });
+        }
+        if (cashbackCredited > 0) {
+          currentBal = roundMoney(currentBal + cashbackCredited);
+          currentEarned = roundMoney(currentEarned + cashbackCredited);
+          nextHistoryEntries.unshift({
+            txn_type: 'cashback_credit',
+            bill_amount: cashbackBaseAmount,
+            cashback_pct: cashbackPct,
+            amount: cashbackCredited,
+            balance_after: currentBal,
+            note: `Bill ${billNote} (local)`,
+            created_at: new Date().toISOString(),
+          });
+        }
+        walletBalanceAfter = currentBal;
+        totalCashbackEarned = currentEarned;
+        syncedToSupabase = false;
+      }
+    }
+
     const bill: BillRecord = {
       id: `b-${Date.now()}`,
-      billNumber: formatBillNumber(nextSeq),
+      billNumber,
       createdAt: new Date().toISOString(),
       cashierName: user?.displayName || 'Counter',
       cashierUsername: user?.username || 'cashier',
@@ -220,31 +356,46 @@ export default function App() {
       itemsSubtotal,
       parcelTotal,
       subtotal,
-      discountPct,
-      discountAmount,
+      discountPct: 0,
+      discountAmount: 0,
       taxPct,
       taxAmount,
-      grandTotal,
+      grandTotal: fullBill,
+      walletRedeemed,
+      amountCollected,
+      cashbackPct,
+      cashbackCredited,
+      walletBalanceAfter,
+      walletSyncError,
       paymentMode: payload.paymentMode,
       note: payload.note,
       status: 'paid',
-      smartCard: payload.smartCard
+      smartCard: card
         ? {
-            rdh_code: payload.smartCard.rdh_code,
-            full_name: payload.smartCard.full_name,
-            mobile: payload.smartCard.mobile,
-            syncedToSupabase: payload.smartCard.source === 'supabase',
+            rdh_code: card.rdh_code,
+            full_name: card.full_name,
+            mobile: card.mobile,
+            syncedToSupabase,
+            walletBalanceAfter,
+            totalCashbackEarned,
           }
         : undefined,
     };
 
     const nextMembers = [...current.cachedMembers];
-    if (payload.smartCard) {
-      const idx = nextMembers.findIndex((m) => m.rdh_code === payload.smartCard!.rdh_code);
+    if (card) {
+      const updatedMember: SmartCardMember = {
+        ...card,
+        wallet_balance: walletBalanceAfter ?? card.wallet_balance ?? 0,
+        total_cashback_earned: totalCashbackEarned ?? card.total_cashback_earned ?? 0,
+        total_visits: card.total_visits + 1,
+        wallet_history: nextHistoryEntries.slice(0, 50),
+      };
+      const idx = nextMembers.findIndex((m) => m.rdh_code === card.rdh_code);
       if (idx >= 0) {
-        nextMembers[idx] = { ...nextMembers[idx], total_visits: nextMembers[idx].total_visits + 1 };
+        nextMembers[idx] = updatedMember;
       } else {
-        nextMembers.push({ ...payload.smartCard, total_visits: payload.smartCard.total_visits + 1 });
+        nextMembers.push(updatedMember);
       }
     }
 
@@ -263,7 +414,9 @@ export default function App() {
     await persist(nextDb);
 
     toast(
-      `${bill.billNumber}${bill.tableNumber ? ` (T${bill.tableNumber})` : ''} saved (${payload.paymentMode.toUpperCase()})`,
+      card && cashbackCredited > 0
+        ? `${bill.billNumber} saved · +${inr(cashbackCredited, 2)} cashback to ${card.rdh_code}!`
+        : `${bill.billNumber}${bill.tableNumber ? ` (T${bill.tableNumber})` : ''} saved (${payload.paymentMode.toUpperCase()})`,
       'success',
     );
     setPreviewBill(bill);
@@ -379,9 +532,12 @@ export default function App() {
     return (
       <LoginScreen
         users={db.users}
-        onLogin={(loggedIn) => {
+        onLogin={(loggedIn, rawPassword) => {
           setUser(loggedIn);
           setView(loggedIn.role === 'admin' ? 'dashboard' : 'pos');
+          if (window.rdhDesktop?.isElectron && window.rdhDesktop.authLogin) {
+            void window.rdhDesktop.authLogin(loggedIn.username, rawPassword);
+          }
         }}
       />
     );
@@ -395,6 +551,9 @@ export default function App() {
         settings={db.settings}
         onNavigate={setView}
         onLogout={() => {
+          if (window.rdhDesktop?.isElectron && window.rdhDesktop.authLogout) {
+            void window.rdhDesktop.authLogout();
+          }
           setUser(null);
           setPreviewBill(null);
           setKitchenSlips(null);

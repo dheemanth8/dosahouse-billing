@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   CreditCard,
+  History,
   LayoutGrid,
   Minus,
   Plus,
@@ -11,6 +12,7 @@ import {
   ShoppingCart,
   Trash2,
   UtensilsCrossed,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -20,7 +22,8 @@ import {
   MENU_CATEGORIES,
   TOTAL_TABLES,
 } from '../data/menuData';
-import { getSmartCardDiscountPct, inr, roundMoney } from '../lib/format';
+import { WalletPassbookModal } from '../components/WalletPassbookModal';
+import { getSmartCardCashbackPct, inr, roundMoney } from '../lib/format';
 import { lookupSmartCard } from '../lib/smartcard';
 import type {
   BillRecord,
@@ -40,6 +43,7 @@ interface DraftOrder {
   items: CartItem[];
   note: string;
   smartCard: SmartCardMember | null;
+  walletRedeemAmount: number;
   paymentMode: PaymentMode;
   kitchenSent: Record<string, number>;
 }
@@ -48,6 +52,7 @@ const EMPTY_DRAFT: DraftOrder = {
   items: [],
   note: '',
   smartCard: null,
+  walletRedeemAmount: 0,
   paymentMode: 'cash',
   kitchenSent: {},
 };
@@ -94,7 +99,8 @@ export function PosPage({
     paymentMode: PaymentMode;
     note: string;
     smartCard: SmartCardMember | null;
-  }) => Promise<BillRecord>;
+    walletRedeemAmount: number;
+  }) => Promise<BillRecord | null>;
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [category, setCategory] = useState('all');
@@ -105,8 +111,9 @@ export function PosPage({
   const [selfServiceDraft, setSelfServiceDraft] = useState<DraftOrder>(EMPTY_DRAFT);
   const [parcelDraft, setParcelDraft] = useState<DraftOrder>(EMPTY_DRAFT);
 
-  // Optional Smart Card lookup (only used when customer asks!)
+  // Optional Smart Card Cashback Wallet lookup
   const [showCardLookup, setShowCardLookup] = useState(false);
+  const [showPassbook, setShowPassbook] = useState(false);
   const [cardQuery, setCardQuery] = useState('');
   const [cardLoading, setCardLoading] = useState(false);
   const [cardError, setCardError] = useState('');
@@ -124,6 +131,7 @@ export function PosPage({
       items: existing.items,
       note: existing.note,
       smartCard: existing.smartCard,
+      walletRedeemAmount: Number(existing.walletRedeemAmount || 0),
       paymentMode: existing.paymentMode,
       kitchenSent: existing.kitchenSent || {},
     };
@@ -132,6 +140,7 @@ export function PosPage({
   const cart = activeDraft.items;
   const note = activeDraft.note;
   const cardMember = activeDraft.smartCard;
+  const walletRedeemRaw = activeDraft.walletRedeemAmount;
   const paymentMode = activeDraft.paymentMode;
   const kitchenSent = activeDraft.kitchenSent;
 
@@ -173,6 +182,7 @@ export function PosPage({
         items: next.items,
         note: next.note,
         smartCard: next.smartCard,
+        walletRedeemAmount: next.walletRedeemAmount,
         paymentMode: next.paymentMode,
         kitchenSent: next.kitchenSent,
         updatedAt: new Date().toISOString(),
@@ -258,25 +268,43 @@ export function PosPage({
     const itemsSubtotal = roundMoney(cart.reduce((s, c) => s + c.unitPrice * c.qty, 0));
     const parcelTotal = roundMoney(cart.reduce((s, c) => s + c.parcelCharge * c.qty, 0));
     const subtotal = roundMoney(itemsSubtotal + parcelTotal);
-    const discountPct = cardMember ? getSmartCardDiscountPct(itemsSubtotal) : 0;
-    const discountAmount = cardMember ? roundMoney(itemsSubtotal * (discountPct / 100)) : 0;
-    const taxable = Math.max(0, subtotal - discountAmount);
     const taxPct = Number(settings.taxPct || 0);
-    const taxAmount = taxPct > 0 ? roundMoney(taxable * (taxPct / 100)) : 0;
-    const grandTotal = roundMoney(taxable + taxAmount);
-    const amountForTenPct = Math.max(0, roundMoney(DISCOUNT_THRESHOLD_AMOUNT - itemsSubtotal));
+    const taxAmount = taxPct > 0 ? roundMoney(subtotal * (taxPct / 100)) : 0;
+    const fullBill = roundMoney(subtotal + taxAmount);
+
+    const availableBalance = cardMember ? roundMoney(Number(cardMember.wallet_balance || 0)) : 0;
+    const maxRedeem = cardMember ? roundMoney(Math.min(availableBalance, fullBill)) : 0;
+    const walletRedeemed = cardMember
+      ? roundMoney(Math.min(Math.max(0, Number(walletRedeemRaw || 0)), maxRedeem))
+      : 0;
+    const amountToCollect = roundMoney(Math.max(0, fullBill - walletRedeemed));
+
+    // Cashback is calculated on the amount actually paid (after any wallet redemption)
+    const cashbackPct = cardMember ? getSmartCardCashbackPct(amountToCollect) : 0;
+    const cashbackToCredit =
+      cardMember && amountToCollect > 0 ? roundMoney(amountToCollect * (cashbackPct / 100)) : 0;
+    const projectedBalance = roundMoney(
+      Math.max(0, availableBalance - walletRedeemed) + cashbackToCredit,
+    );
+    const amountForTenPct = Math.max(0, roundMoney(DISCOUNT_THRESHOLD_AMOUNT - amountToCollect));
+
     return {
       itemsSubtotal,
       parcelTotal,
       subtotal,
-      discountPct,
-      discountAmount,
       taxPct,
       taxAmount,
-      grandTotal,
+      fullBill,
+      availableBalance,
+      maxRedeem,
+      walletRedeemed,
+      amountToCollect,
+      cashbackPct,
+      cashbackToCredit,
+      projectedBalance,
       amountForTenPct,
     };
-  }, [cart, cardMember, settings]);
+  }, [cart, cardMember, walletRedeemRaw, settings]);
 
   const handleCardLookup = async () => {
     setCardError('');
@@ -291,12 +319,15 @@ export function PosPage({
       setCardError('This Smart Card is currently paused.');
       return;
     }
-    const appliedPct = getSmartCardDiscountPct(totals.itemsSubtotal);
-    updateActiveDraft((prev) => ({ ...prev, smartCard: res.member! }));
+    updateActiveDraft((prev) => ({
+      ...prev,
+      smartCard: res.member!,
+      walletRedeemAmount: 0,
+    }));
     setCardQuery('');
     setShowCardLookup(false);
     onToast(
-      `Applied ${res.member.rdh_code} (${appliedPct}% OFF · ${DISCOUNT_BELOW_THRESHOLD_PCT}% < ₹${DISCOUNT_THRESHOLD_AMOUNT}, ${DISCOUNT_ABOVE_THRESHOLD_PCT}% ≥ ₹${DISCOUNT_THRESHOLD_AMOUNT})`,
+      `Loaded ${res.member.rdh_code} · Wallet Balance: ${inr(res.member.wallet_balance, 2)}`,
       'success',
     );
   };
@@ -350,14 +381,16 @@ export function PosPage({
     try {
       const effectiveOrderType: OrderType = orderType;
 
-      await onCompleteBill({
+      const created = await onCompleteBill({
         orderType: effectiveOrderType,
         tableNumber: orderType === 'dine-in' ? selectedTable ?? undefined : undefined,
         items: cart,
         paymentMode,
         note: note.trim(),
         smartCard: cardMember,
+        walletRedeemAmount: totals.walletRedeemed,
       });
+      if (!created) return;
       if (orderType === 'parcel') {
         setParcelDraft(EMPTY_DRAFT);
       } else if (orderType === 'self-service') {
@@ -365,6 +398,7 @@ export function PosPage({
       }
       setCardQuery('');
       setShowCardLookup(false);
+      setShowPassbook(false);
     } finally {
       setSubmitting(false);
     }
@@ -596,31 +630,118 @@ export function PosPage({
           )}
         </div>
 
-        {/* Optional Smart Card Lookup — only if customer asks */}
+        {/* Optional Smart Card Cashback Wallet Lookup */}
         <div className="smartcard-box">
           {cardMember ? (
-            <div className="sc-applied">
-              <div>
-                <strong>
-                  {cardMember.rdh_code} · {cardMember.full_name}
-                </strong>
-                <div style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>
-                  {totals.discountPct}% OFF applied ({cardMember.source === 'supabase' ? 'Live Supabase' : 'Local Cache'})
-                  {totals.itemsSubtotal > 0 && totals.amountForTenPct > 0
-                    ? ` · Add ${inr(totals.amountForTenPct)} for ${DISCOUNT_ABOVE_THRESHOLD_PCT}%`
-                    : totals.itemsSubtotal >= DISCOUNT_THRESHOLD_AMOUNT
-                      ? ` · ₹${DISCOUNT_THRESHOLD_AMOUNT}+ tier`
-                      : ''}
+            <div>
+              <div className="sc-applied">
+                <div>
+                  <strong>
+                    {cardMember.rdh_code} · {cardMember.full_name}
+                  </strong>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--muted)' }}>
+                    {cardMember.source === 'supabase' ? 'Live Supabase' : 'Local Cache'} · {cardMember.total_visits} visit{cardMember.total_visits === 1 ? '' : 's'} · Earned {inr(cardMember.total_cashback_earned, 2)}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.25rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn--outline btn--sm"
+                    style={{ padding: '0.22rem 0.5rem', fontSize: '0.66rem' }}
+                    onClick={() => setShowPassbook(true)}
+                    title="View Wallet Passbook"
+                  >
+                    <History size={12} /> Passbook
+                  </button>
+                  <button
+                    type="button"
+                    className="qty-btn"
+                    onClick={() => {
+                      updateActiveDraft((prev) => ({ ...prev, smartCard: null, walletRedeemAmount: 0 }));
+                      setShowPassbook(false);
+                    }}
+                    title="Remove Smart Card"
+                  >
+                    <X size={13} />
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                className="qty-btn"
-                onClick={() => updateActiveDraft((prev) => ({ ...prev, smartCard: null }))}
-                title="Remove Smart Card"
+
+              <div
+                style={{
+                  marginTop: '0.45rem',
+                  padding: '0.42rem 0.6rem',
+                  borderRadius: 6,
+                  background: 'var(--white)',
+                  border: '1px solid rgba(42,13,13,0.12)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
               >
-                <X size={13} />
-              </button>
+                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Wallet size={13} /> Available Wallet Balance
+                </span>
+                <strong className="tabular" style={{ fontSize: '0.96rem', color: 'var(--veg-green)' }}>
+                  {inr(totals.availableBalance, 2)}
+                </strong>
+              </div>
+
+              {cart.length > 0 && totals.maxRedeem > 0 && (
+                <div style={{ marginTop: '0.45rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--muted)', marginBottom: 3 }}>
+                    <span style={{ fontWeight: 700 }}>Redeem From Wallet (max {inr(totals.maxRedeem, 2)})</span>
+                    <button
+                      type="button"
+                      style={{ border: 'none', background: 'none', padding: 0, color: 'var(--obsidian)', fontWeight: 800, cursor: 'pointer', fontSize: '0.68rem', textDecoration: 'underline' }}
+                      onClick={() =>
+                        updateActiveDraft((prev) => ({ ...prev, walletRedeemAmount: totals.maxRedeem }))
+                      }
+                    >
+                      Use Max
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={totals.maxRedeem}
+                      step="1"
+                      placeholder="0.00"
+                      value={totals.walletRedeemed > 0 ? totals.walletRedeemed : ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const num = raw === '' ? 0 : Number(raw);
+                        const clamped = Number.isFinite(num)
+                          ? roundMoney(Math.min(Math.max(0, num), totals.maxRedeem))
+                          : 0;
+                        updateActiveDraft((prev) => ({ ...prev, walletRedeemAmount: clamped }));
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: '0.38rem 0.55rem',
+                        borderRadius: 6,
+                        border: '1px solid rgba(42,13,13,0.22)',
+                        background: 'var(--white)',
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                      }}
+                    />
+                    {totals.walletRedeemed > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn--outline btn--sm"
+                        style={{ padding: '0.36rem 0.5rem' }}
+                        onClick={() =>
+                          updateActiveDraft((prev) => ({ ...prev, walletRedeemAmount: 0 }))
+                        }
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : !showCardLookup ? (
             <button
@@ -632,7 +753,7 @@ export function PosPage({
                 setCardError('');
               }}
             >
-              <CreditCard size={14} /> Smart Card ({DISCOUNT_BELOW_THRESHOLD_PCT}% &lt; ₹{DISCOUNT_THRESHOLD_AMOUNT} · {DISCOUNT_ABOVE_THRESHOLD_PCT}% ≥ ₹{DISCOUNT_THRESHOLD_AMOUNT})
+              <CreditCard size={14} /> Smart Card Wallet ({DISCOUNT_BELOW_THRESHOLD_PCT}% &lt; ₹{DISCOUNT_THRESHOLD_AMOUNT} · {DISCOUNT_ABOVE_THRESHOLD_PCT}% ≥ ₹{DISCOUNT_THRESHOLD_AMOUNT} Cashback)
             </button>
           ) : (
             <div>
@@ -712,22 +833,55 @@ export function PosPage({
                 <span>{inr(totals.parcelTotal, 2)}</span>
               </div>
             )}
-            {totals.discountAmount > 0 && (
-              <div className="tot-line tot-line--discount">
-                <span>Smart Card ({totals.discountPct}%)</span>
-                <span>-{inr(totals.discountAmount, 2)}</span>
-              </div>
-            )}
             {totals.taxAmount > 0 && (
               <div className="tot-line">
                 <span>GST ({totals.taxPct}%)</span>
                 <span>{inr(totals.taxAmount, 2)}</span>
               </div>
             )}
-            <div className="tot-line tot-line--grand">
-              <span>Total</span>
-              <span>{inr(totals.grandTotal, 2)}</span>
+            <div className="tot-line" style={{ fontWeight: 700, color: 'var(--obsidian)' }}>
+              <span>Full Bill Amount</span>
+              <span>{inr(totals.fullBill, 2)}</span>
             </div>
+            {cardMember && totals.walletRedeemed > 0 && (
+              <div className="tot-line" style={{ color: 'var(--danger)', fontWeight: 700 }}>
+                <span>Wallet Redeemed</span>
+                <span>−{inr(totals.walletRedeemed, 2)}</span>
+              </div>
+            )}
+            <div className="tot-line tot-line--grand">
+              <span>{cardMember && totals.walletRedeemed > 0 ? 'To Collect' : 'Total'}</span>
+              <span>{inr(totals.amountToCollect, 2)}</span>
+            </div>
+            {cardMember && (
+              <div
+                style={{
+                  marginTop: '0.35rem',
+                  padding: '0.4rem 0.55rem',
+                  borderRadius: 6,
+                  background: 'rgba(21, 128, 61, 0.1)',
+                  border: '1px solid rgba(21, 128, 61, 0.3)',
+                  fontSize: '0.73rem',
+                  color: 'var(--veg-green)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800 }}>
+                  <span>
+                    Cashback To Wallet{' '}
+                    <span className="pill pill--paid" style={{ marginLeft: 4 }}>
+                      {totals.cashbackPct}%
+                    </span>
+                  </span>
+                  <span>+{inr(totals.cashbackToCredit, 2)}</span>
+                </div>
+                <div style={{ fontSize: '0.66rem', color: 'var(--muted)', marginTop: 2 }}>
+                  On paid amount ({inr(totals.amountToCollect, 2)}) · New Bal: {inr(totals.projectedBalance, 2)}
+                  {totals.amountToCollect > 0 && totals.amountForTenPct > 0
+                    ? ` · +${inr(totals.amountForTenPct)} for ${DISCOUNT_ABOVE_THRESHOLD_PCT}%`
+                    : ''}
+                </div>
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -756,12 +910,19 @@ export function PosPage({
             >
               <Printer size={18} />
               {submitting
-                ? 'Generating Total Bill...'
-                : `Total Bill (${inr(totals.grandTotal)})`}
+                ? 'Processing Bill & Wallet...'
+                : cardMember && totals.walletRedeemed > 0
+                  ? `Total Bill (Collect ${inr(totals.amountToCollect)})`
+                  : `Total Bill (${inr(totals.fullBill)})`}
             </button>
           </div>
         </div>
       </aside>
+
+      <WalletPassbookModal
+        member={showPassbook ? cardMember : null}
+        onClose={() => setShowPassbook(false)}
+      />
     </div>
   );
 }

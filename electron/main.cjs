@@ -20,6 +20,105 @@ function getExportsDir() {
 }
 
 let mainWindow = null;
+let activeStaffSession = null;
+
+function parseEnvFile(filePath) {
+  const vars = {};
+  try {
+    if (!fs.existsSync(filePath)) return vars;
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      vars[key] = val;
+    }
+  } catch (err) {
+    console.error('Failed to read server env file:', err);
+  }
+  return vars;
+}
+
+function getWalletServerConfig() {
+  const envFilePath = path.join(getDataDir(), 'wallet-server.env');
+  const fileVars = parseEnvFile(envFilePath);
+
+  const envUrl = (process.env.SUPABASE_URL || '').trim();
+  const envKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (envUrl && envKey) {
+    return { configured: true, mode: 'server-env', supabaseUrl: envUrl, serviceRoleKey: envKey, envFilePath };
+  }
+
+  // Fallback to local server-only file inside Documents\RajasDosaHouseBilling\wallet-server.env
+  const fileUrl = (fileVars.SUPABASE_URL || '').trim();
+  const fileKey = (fileVars.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (fileUrl && fileKey) {
+    return { configured: true, mode: 'server-file', supabaseUrl: fileUrl, serviceRoleKey: fileKey, envFilePath };
+  }
+
+  return { configured: false, mode: 'none', supabaseUrl: '', serviceRoleKey: '', envFilePath };
+}
+
+function loadUsersFromDisk() {
+  const defaults = [
+    { id: 'u-admin', username: 'admin', displayName: 'Owner (Admin)', password: 'admin123', role: 'admin', active: true },
+    { id: 'u-cashier', username: 'cashier', displayName: 'Counter Cashier', password: '1234', role: 'cashier', active: true },
+  ];
+  try {
+    const file = getDbFilePath();
+    if (!fs.existsSync(file)) return defaults;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    return Array.isArray(raw.users) && raw.users.length ? raw.users : defaults;
+  } catch {
+    return defaults;
+  }
+}
+
+async function callSupabaseServiceRpc(rpcName, params) {
+  const cfg = getWalletServerConfig();
+  if (!cfg.configured) {
+    return {
+      ok: false,
+      error: `Wallet server key is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in environment variables or in ${cfg.envFilePath}.`,
+    };
+  }
+  const baseUrl = cfg.supabaseUrl.replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/rest/v1/rpc/${rpcName}`;
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.serviceRoleKey,
+        Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const text = await resp.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    if (!resp.ok) {
+      const msg = (json && (json.message || json.error || json.hint)) || text || `HTTP ${resp.status}`;
+      return { ok: false, error: String(msg) };
+    }
+    return json && typeof json === 'object' ? json : { ok: true, data: json };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error calling Supabase RPC.' };
+  }
+}
 
 function createWindow() {
   const iconCandidates = [
@@ -121,6 +220,85 @@ ipcMain.handle('printer:list', async () => {
     console.error('Failed to list printers:', err);
     return [];
   }
+});
+
+// IPC: Authenticated staff session (required before calling service_role wallet RPCs)
+ipcMain.handle('auth:login', (_event, { username, password }) => {
+  const uname = String(username || '').trim().toLowerCase();
+  const pwd = String(password || '');
+  const users = loadUsersFromDisk();
+  const match = users.find(
+    (u) => u && u.active && String(u.username || '').toLowerCase() === uname && u.password === pwd,
+  );
+  if (!match) {
+    return { ok: false, error: 'Invalid credentials or account disabled.' };
+  }
+  activeStaffSession = {
+    id: match.id,
+    username: match.username,
+    displayName: match.displayName,
+    role: match.role,
+  };
+  return { ok: true, session: activeStaffSession };
+});
+
+ipcMain.handle('auth:logout', () => {
+  activeStaffSession = null;
+  return { ok: true };
+});
+
+// IPC: Read-only wallet backend status (NEVER returns service_role key to renderer)
+ipcMain.handle('wallet:status', () => {
+  const cfg = getWalletServerConfig();
+  return {
+    ok: true,
+    configured: cfg.configured,
+    mode: cfg.mode,
+    envFilePath: cfg.envFilePath,
+    authenticated: Boolean(activeStaffSession),
+  };
+});
+
+// IPC: Server-side Wallet Redemption (service_role ONLY, requires authenticated staff session)
+ipcMain.handle('wallet:redeem', async (_event, { mobile, amount, note }) => {
+  if (!activeStaffSession) {
+    return { ok: false, error: 'Unauthorized: please sign in as cashier or admin.' };
+  }
+  const cleanMobile = String(mobile || '').replace(/\D+/g, '').slice(-10);
+  const numAmount = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
+  if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
+    return { ok: false, error: 'Valid 10-digit member mobile number is required for wallet redemption.' };
+  }
+  if (!Number.isFinite(numAmount) || numAmount <= 0) {
+    return { ok: false, error: 'Redemption amount must be greater than 0.' };
+  }
+  const staffNote = String(note || `Redeemed by ${activeStaffSession.username}`).trim();
+  return callSupabaseServiceRpc('redeem_wallet_balance', {
+    p_mobile: cleanMobile,
+    p_amount: numAmount,
+    p_note: staffNote,
+  });
+});
+
+// IPC: Server-side Wallet Cashback Credit (service_role ONLY, requires authenticated staff session)
+ipcMain.handle('wallet:credit', async (_event, { mobile, billAmount, note }) => {
+  if (!activeStaffSession) {
+    return { ok: false, error: 'Unauthorized: please sign in as cashier or admin.' };
+  }
+  const cleanMobile = String(mobile || '').replace(/\D+/g, '').slice(-10);
+  const numBill = Math.round((Number(billAmount) + Number.EPSILON) * 100) / 100;
+  if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
+    return { ok: false, error: 'Valid 10-digit member mobile number is required to credit cashback.' };
+  }
+  if (!Number.isFinite(numBill) || numBill < 0) {
+    return { ok: false, error: 'Bill amount cannot be negative.' };
+  }
+  const staffNote = String(note || `Billed by ${activeStaffSession.username}`).trim();
+  return callSupabaseServiceRpc('credit_wallet_cashback', {
+    p_mobile: cleanMobile,
+    p_bill_amount: numBill,
+    p_note: staffNote,
+  });
 });
 
 // IPC: Silent Thermal Receipt Printing (58mm / 80mm ESC/POS via Windows Printer Driver)
